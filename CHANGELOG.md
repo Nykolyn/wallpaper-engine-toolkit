@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cleaner no longer fails on about half of a large selection** with "Steam
+  still lists it as subscribed". Steam unsubscribes one wallpaper after
+  another (~0.3–0.7 s each), and Cleaner stopped waiting after a few seconds
+  plus 0.1 s a wallpaper; Steam finished the rest later. Cleaner now waits as
+  long as Steam keeps unsubscribing, and gives up only after 5 s without
+  progress.
+
 ## [4.11.4] - 2026-11-26
 
 ### Changed
@@ -16,8 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   wallpapers in progress finish.
 - **Cleaner opens Steam once per selection**: every unsubscription is asked
   for first and awaited together, instead of opening Steam and waiting for each
-  wallpaper in turn. Folders still go to the Recycle Bin. The wait follows
-  Steam's progress, so a large selection is not cut off halfway.
+  wallpaper in turn. Folders still go to the Recycle Bin.
 - **Cleaner's Move to reserve renames instead of copying** when the reserve is
   on the Workshop folder's drive: no bytes are copied and nothing goes to the
   Recycle Bin. If Steam will not unsubscribe, the folder is put back. A reserve
