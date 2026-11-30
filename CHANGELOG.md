@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.11.6] - 2026-11-30
+
 ### Added
 
 - **Settings → Deleting: Recycle Bin or permanently.** Delete on the Tracker,
@@ -2132,7 +2134,8 @@ restructured yet; the tabs keep their layout and take on the new look.
   was right for one library and wrong for every other. Nothing is tagged now
   unless you ask for it.
 
-[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.5...HEAD
+[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.6...HEAD
+[4.11.6]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.5...v4.11.6
 [4.11.5]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.4...v4.11.5
 [4.11.4]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.3...v4.11.4
 [4.11.3]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.2...v4.11.3
