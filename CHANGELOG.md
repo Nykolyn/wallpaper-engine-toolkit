@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Deleting: Recycle Bin or permanently.** Delete on the Tracker,
+  Rotator and Cleaner rows still sends a folder to the Recycle Bin by default;
+  **Delete permanently** erases it instead. The question and the toast say
+  which.
+
 ## [4.11.5] - 2026-11-30
 
 ### Fixed

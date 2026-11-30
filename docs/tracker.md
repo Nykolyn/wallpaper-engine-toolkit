@@ -162,7 +162,8 @@ showing the rename. Workshop (subscribed) folders are never offered it, and a
 folder that is protected already shows a blue lock instead. There is no
 "unprotect": rename the folder back in Explorer.
 
-**Delete** sends the wallpaper's folder to the Recycle Bin, after asking. A
+**Delete** sends the wallpaper's folder to the Recycle Bin, after asking (or
+it is [deleted permanently](settings.md#deleting) if Settings says so). A
 Workshop (subscribed) one — a folder under Steam's
 `workshop\content\431960` — is unsubscribed first, through the running Steam
 client, as Review subscribes: deleting its folder alone would only have Steam

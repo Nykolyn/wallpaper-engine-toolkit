@@ -1,8 +1,8 @@
 """What a wallpaper folder's row can do, on the Tracker's and the Rotator's
 tables alike: open it in Explorer, and Delete it after asking.
 
-Delete itself is `engines/wallpaper_delete` (the Recycle Bin, a Workshop item
-unsubscribed first); this is the question asked before it and the words said
+Delete itself is `engines/wallpaper_delete` (the Recycle Bin, or erased when
+Settings says so; a Workshop item unsubscribed first); this is the question asked before it and the words said
 after, so the two pages ask and answer the same way.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Callable
 from PySide6.QtWidgets import QWidget
 
 from .. import external
-from ..engines.wallpaper_delete import DeleteError, Deleted, workshop_id
+from ..engines.wallpaper_delete import DeleteError, Deleted, permanently, workshop_id
 from ..ui.kit import ConfirmDialog
 
 DELETE = "delete"
@@ -27,19 +27,28 @@ def delete_tip(folder: str) -> str:
     return WORKSHOP_DELETE_TIP if workshop_id(folder) else DELETE_TIP
 
 
+def gone_where(permanent: bool) -> str:
+    """Where a deleted folder goes, for the questions: "goes to the Recycle Bin"."""
+    return "is deleted permanently" if permanent else "goes to the Recycle Bin"
+
+
 def delete_dialog(name: str, folder: str, parent: QWidget | None, *,
-                  on_screen: bool = False) -> ConfirmDialog:
-    """Asking before Delete: which folder, where it goes, and for a Workshop
-    item that its subscription goes first."""
+                  on_screen: bool = False, permanent: bool | None = None) -> ConfirmDialog:
+    """Asking before Delete: which folder, where it goes (`permanent`, None:
+    the Settings choice), and for a Workshop item that its subscription goes
+    first."""
+    if permanent is None:
+        permanent = permanently()
     item = workshop_id(folder)
     if item:
         title = f"Unsubscribe from “{name}” and delete it?"
         body = (f"Steam is asked to unsubscribe from Workshop item {item}, so it is not "
-                f"downloaded again, and then its folder goes to the Recycle Bin.")
+                f"downloaded again, and then its folder {gone_where(permanent)}.")
         confirm = "Unsubscribe and delete"
     else:
         title = f"Delete “{name}”?"
-        body = "The folder goes to the Recycle Bin, where it can be restored from."
+        body = ("The folder is deleted permanently; it cannot be restored." if permanent else
+                "The folder goes to the Recycle Bin, where it can be restored from.")
         confirm = "Delete"
     note = None
     if on_screen:
@@ -57,8 +66,10 @@ def deleted_words(name: str, result) -> tuple[str, str]:
     `delete_wallpaper` returned, or the exception it raised."""
     if isinstance(result, Deleted):
         if result.workshop_id:
-            return "ok", f"Unsubscribed from “{name}” and moved its folder to the Recycle Bin."
-        return "ok", f"“{name}” is in the Recycle Bin."
+            gone = "deleted its folder" if result.permanent else "moved its folder to the Recycle Bin"
+            return "ok", f"Unsubscribed from “{name}” and {gone}."
+        return "ok", (f"“{name}” is deleted." if result.permanent
+                      else f"“{name}” is in the Recycle Bin.")
     reason = str(result) if isinstance(result, DeleteError) else f"{result}."
     return "danger", f"Could not delete “{name}”: {reason}"
 

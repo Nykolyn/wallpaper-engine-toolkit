@@ -146,6 +146,7 @@ class SettingsPage(Page):
         left.setSpacing(theme.PANEL_GAP)
         left.addWidget(self._folders_panel())
         left.addWidget(self._appearance_panel())
+        left.addWidget(self._delete_panel())
         left.addStretch(1)
         right = QVBoxLayout()
         right.setSpacing(theme.PANEL_GAP)
@@ -271,6 +272,26 @@ class SettingsPage(Page):
         self.settings.set("appearance", "preview_size", side)
         self.settings.save()
         set_row_thumb(side)
+
+    def _delete_panel(self) -> GlassPanel:
+        """Where Delete puts a wallpaper's folder, on every page that has it."""
+        panel, column = self._panel("Deleting")
+        self.delete_mode = Dropdown()
+        self.delete_mode.setAccessibleName("Delete wallpapers")
+        self.delete_mode.add_item("Move to the Recycle Bin (default)", False)
+        self.delete_mode.add_item("Delete permanently", True)
+        self.delete_mode.setCurrentIndex(
+            int(self.settings.get("delete", "permanent", False) is True))
+        self.delete_mode.activated.connect(self._set_delete_mode)
+        column.addWidget(_Row(
+            "Delete wallpapers", _left(self.delete_mode),
+            "What Delete does in the Tracker, the Rotator and the Cleaner. Permanently "
+            "skips the Recycle Bin: nothing can be restored."))
+        return panel
+
+    def _set_delete_mode(self, row: int) -> None:
+        self.settings.reload_if_changed()
+        self._set("delete", "permanent", self.delete_mode.itemData(row))
 
     def _tracker_panel(self) -> GlassPanel:
         panel, column = self._panel("Tracker and tray")
@@ -781,6 +802,7 @@ class SettingsPage(Page):
         self.creator_target.set_path(r"X:\Steam\steamapps\common\wallpaper_engine\projects\myprojects")
         self.we_config.set_path(r"X:\Steam\steamapps\common\wallpaper_engine\config.json")
         self.heartbeat.setValue(5)
+        self.delete_mode.setCurrentIndex(0)
         self._show_autostart((True, f"scheduled task, {autostart.LOGON_DELAY_SECONDS}s after logon"))
         self.lead.blockSignals(True)
         self.lead.clear()

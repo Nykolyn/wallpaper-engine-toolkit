@@ -164,6 +164,7 @@ each through its own code, and they stay two files.
 | `config.json` path | [Settings](settings.md#wallpaper-engine) | `suite.json` (`tracker.we_config`) | Wallpaper Engine's, detected |
 | Safety check ("Also check every") | [Settings](settings.md#wallpaper-engine) | `suite.json` (`tracker.heartbeat`, seconds) | 5 min — changes themselves are picked up as Wallpaper Engine writes them |
 | Lead monitor | [Settings](settings.md#tracker-and-tray), or a monitor's menu on the [Tracker](tracker.md#the-page) page | `suite.json` (`tracker.primary`) | automatic |
+| Delete wallpapers | [Settings](settings.md#deleting) | `suite.json` (`delete.permanent`) | off — the Recycle Bin |
 | Show desktop widget | [Widget](widget.md) | `suite.json` (`widget.enabled`) | off |
 | Widget view | [Widget](widget.md) | `suite.json` (`widget.mode`) | compact |
 | Widget position | drag the [Widget](widget.md) header | `suite.json` (`widget.position`: screen name, relative x/y) | near the primary screen's top right |
