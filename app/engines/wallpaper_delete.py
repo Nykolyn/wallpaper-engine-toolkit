@@ -1,8 +1,9 @@
 """wallpaper_delete.py — the Tracker's and the Rotator's Delete.
 
-A wallpaper folder goes to the Recycle Bin, never straight off the disk: a
-click in a long table is easy to land on the wrong row, and the Recycle Bin is
-where Windows' own Delete would have put it.
+A wallpaper folder goes to the Recycle Bin by default: a click in a long table
+is easy to land on the wrong row, and the Recycle Bin is where Windows' own
+Delete would have put it. Settings → Deleting can make it permanent instead
+(`suite.json` `delete.permanent`), read once per Delete by `permanently()`.
 
 A **Workshop item** (a folder under `steamapps/workshop/content/431960/<id>`)
 is unsubscribed first. Deleting its folder alone does nothing that lasts:
@@ -19,6 +20,8 @@ their own (the library is on a hard disk, and Steam can take seconds).
 from __future__ import annotations
 
 import os
+import shutil
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -36,6 +39,7 @@ class DeleteError(Exception):
 class Deleted:
     folder: str
     workshop_id: str = ""           # set for a Workshop item, which was unsubscribed
+    permanent: bool = False         # erased, not in the Recycle Bin
 
 
 def workshop_id(folder: str | os.PathLike) -> str:
@@ -63,12 +67,36 @@ def _recycle(path: Path) -> bool:
     return to_recycle_bin(path)
 
 
+def permanently() -> bool:
+    """Settings → Deleting: True when Delete erases instead of recycling."""
+    from ..settings import Settings
+
+    return Settings.load().get("delete", "permanent", False) is True
+
+
+def _erase(path: Path) -> bool:
+    """Delete a folder for good; read-only files too. False if any of it stays."""
+    def writable(func, name, _exc):
+        os.chmod(name, stat.S_IWRITE)
+        func(name)
+    try:
+        shutil.rmtree(path, onexc=writable)
+    except OSError:
+        return False
+    return True
+
+
 def delete_wallpaper(folder: str | os.PathLike, *,
                      unsubscribe: Callable[[str], bool] = _unsubscribe,
-                     recycle: Callable[[Path], bool] = _recycle) -> Deleted:
-    """Send a wallpaper folder to the Recycle Bin, unsubscribing it first when
-    it is a Workshop item. Raises DeleteError, with nothing changed, when it
+                     recycle: Callable[[Path], bool] = _recycle,
+                     erase: Callable[[Path], bool] = _erase,
+                     permanent: bool | None = None) -> Deleted:
+    """Send a wallpaper folder to the Recycle Bin — or erase it, when
+    `permanent` (None: the Settings choice) — unsubscribing it first when it
+    is a Workshop item. Raises DeleteError, with nothing changed, when it
     cannot. Touches the disk and Steam: a worker's job."""
+    if permanent is None:
+        permanent = permanently()
     path = Path(folder)
     if not path.is_dir():
         raise DeleteError("it is not there any more.")
@@ -82,11 +110,15 @@ def delete_wallpaper(folder: str | os.PathLike, *,
         if not dropped:
             raise DeleteError("Steam still lists it as subscribed. The folder was left "
                               "alone, or Steam would download it again.")
-    if not recycle(path) or path.exists():
+    if not (erase if permanent else recycle)(path) or path.exists():
         what = "It is unsubscribed, but its" if item else "Its"
+        if permanent:
+            raise DeleteError(f"Windows would not delete all of it. {what} folder may be in "
+                              f"use (Wallpaper Engine may be showing it), and part of it may "
+                              f"already be gone.")
         raise DeleteError(f"Windows would not move it to the Recycle Bin. {what} folder may "
                           f"be in use: Wallpaper Engine may be showing it.")
-    return Deleted(str(path), item)
+    return Deleted(str(path), item, permanent)
 
 
 def _unsubscribe_many(item_ids: list[str]) -> dict[str, bool]:
@@ -121,16 +153,20 @@ def agreed(dropped: dict[str, bool | Exception]) -> Callable[[str], bool]:
 
 
 def delete_wallpapers(folders, *, unsubscribe_many=_unsubscribe_many, recycle=_recycle,
+                      erase=_erase, permanent: bool | None = None,
                       on_progress: Callable[[int, int], None] | None = None) -> list[Deleted | Exception]:
     """`delete_wallpaper` for a selection: Steam is opened once and asked to drop
     every subscription before any waiting. One Deleted or exception per folder,
     in order; a folder Steam would not drop is left alone, as for one."""
     paths = [Path(f) for f in folders]
+    if permanent is None:
+        permanent = permanently()
     dropped = drop_subscriptions((workshop_id(p) for p in paths if p.is_dir()), unsubscribe_many)
     results: list[Deleted | Exception] = []
     for path in paths:
         try:
-            results.append(delete_wallpaper(path, unsubscribe=agreed(dropped), recycle=recycle))
+            results.append(delete_wallpaper(path, unsubscribe=agreed(dropped), recycle=recycle,
+                                            erase=erase, permanent=permanent))
         except Exception as err:  # noqa: BLE001 — reported per row
             results.append(err)
         if on_progress:

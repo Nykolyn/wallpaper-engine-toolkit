@@ -647,6 +647,16 @@ check("a window opened later uses the saved size", theme.THUMB["row"][:2] == (16
 appearance.preview_size.activated.emit(theme.ROW_THUMB_SIDES.index(250))
 reopened.deleteLater()
 
+print("-- Settings › Deleting: Recycle Bin or permanently --")
+from app.engines.wallpaper_delete import permanently
+check("Delete goes to the Recycle Bin at first",
+      appearance.delete_mode.currentIndex() == 0 and permanently() is False)
+appearance.delete_mode.activated.emit(1)
+check("choosing Delete permanently is saved, and Delete reads it",
+      Settings.load().get("delete", "permanent", None) is True and permanently() is True)
+appearance.delete_mode.activated.emit(0)
+check("and back", permanently() is False)
+
 print("-- snapshots --")
 s = make_window("rotator")
 s.load_fixture("running")

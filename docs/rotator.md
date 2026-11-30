@@ -109,7 +109,7 @@ own pace). The table shows the history, the run just finished marked.
   folders are listed; titles, authors and sizes fill in as they are read, the
   visible rows first. Clicking a row opens that folder in Explorer. Each row
   ends with **Delete**, which sends
-  it to the Recycle Bin after asking — a Workshop item unsubscribed first, as
+  it to the Recycle Bin after asking (or it is [deleted permanently](settings.md#deleting) if Settings says so) — a Workshop item unsubscribed first, as
   on the [Tracker](tracker.md#a-rows-actions) — and is refused while a run
   is under way. The summary above counts the folders, the unused ones from
   history, and the size once every folder has been measured. **Check folders**

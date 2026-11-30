@@ -13,7 +13,7 @@ from ..engines import outside_playlists as outside
 from ..engines import unavailable as engine
 from ..engines.review import DEFAULT_SCOPE
 from ..engines.rotator.config import Config
-from ..engines.wallpaper_delete import delete_wallpapers
+from ..engines.wallpaper_delete import delete_wallpapers, permanently
 from ..services import begin
 from ..ui.kit import (
     ButtonsCell, Callout, Cell, CellButton, Checkbox, CheckCell, Column, ConfirmDialog, Dropdown, EmptyState,
@@ -21,7 +21,7 @@ from ..ui.kit import (
 )
 from . import on_steam_found
 from .base import Page
-from .folder_actions import delete_dialog, delete_tip, deleted_words, open_in_explorer
+from .folder_actions import delete_dialog, delete_tip, deleted_words, gone_where, open_in_explorer
 from .tracker import _Offload
 
 
@@ -406,6 +406,7 @@ class CleanerPage(Page):
         config_path = self.settings.get("tracker", "we_config", None)
         name =f"“{items[0].title}”" if len(items) == 1 else fmt.counted(len(items), "selected wallpaper")
         folders = [item.folder for item in items]
+        permanent = permanently()       # asked once: the question and the work agree
         if key == "reserve":
             if not reserve or not reserve.strip():
                 self._say("warn", "Set the reserve folder in Settings first.")
@@ -423,15 +424,15 @@ class CleanerPage(Page):
             title = (f"Unsubscribe from {name} and delete it?" if len(items) == 1
                      else f"Unsubscribe from {name} and delete them?")
             dialog = ConfirmDialog(title, "Playlists are read again first: anything now in one is "
-                                   "kept. Steam is then asked to unsubscribe, and each folder goes "
-                                   "to the Recycle Bin.", self.window(), lines=[when] + folders,
+                                   "kept. Steam is then asked to unsubscribe, and each folder "
+                                   f"{gone_where(permanent)}.", self.window(), lines=[when] + folders,
                                    destructive=True, icon="trash", confirm_text="Unsubscribe and delete")
         elif len(items) == 1:
-            dialog = delete_dialog(items[0].title, items[0].folder, self.window())
+            dialog = delete_dialog(items[0].title, items[0].folder, self.window(), permanent=permanent)
         else:
             dialog = ConfirmDialog(f"Unsubscribe from {name} and delete them?",
                                    "Steam is asked to unsubscribe from each item, then its folder "
-                                   "goes to the Recycle Bin. Failed items stay in the table.",
+                                   f"{gone_where(permanent)}. Failed items stay in the table.",
                                    self.window(), lines=folders, destructive=True, icon="trash",
                                    confirm_text="Unsubscribe and delete")
         if not self._answer(dialog) or self._rotating():
@@ -455,7 +456,7 @@ class CleanerPage(Page):
                 self._action_progress.emit(run, skipped + done, len(items))
             # One Steam session for the whole selection (see wallpaper_delete).
             answers = dict(zip(todo, engine.move_many(todo, reserve, on_progress=progress)
-                               if key == "reserve" else delete_wallpapers(todo, on_progress=progress)))
+                               if key == "reserve" else delete_wallpapers(todo, permanent=permanent, on_progress=progress)))
             return [(item, answers.get(item.folder, KEPT)) for item in items]
         self._offload.run(work, lambda result: self._acted(items, key, result, run))
         return True
@@ -487,7 +488,7 @@ class CleanerPage(Page):
         if len(items) > 1:
             tone = ("warn" if succeeded or kept else "danger") if failed else "ok"
             words = (f"{len(succeeded)} of {len(items)} wallpapers "
-                     + ("moved to reserve." if key == "reserve" else "unsubscribed and recycled.")
+                     + ("moved to reserve." if key == "reserve" else "unsubscribed and deleted.")
                      + (f" {len(kept)} now in a playlist, kept." if kept else "")
                      + (f" {failed} failed; see the Cleaner log." if failed else ""))
         run.update(done=len(items), total=len(items))

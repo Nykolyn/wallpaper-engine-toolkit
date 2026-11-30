@@ -181,17 +181,47 @@ check("a folder that is gone already: an error, nothing asked",
       raises(lambda: wd.delete_wallpaper(TMP / "nowhere", unsubscribe=steam(), recycle=Bin()),
              DeleteError))
 
+print("-- Delete permanently: erased, not recycled --")
+import stat as _stat
+gone = folder("projects", "myprojects", "erased")
+(gone / "inner").mkdir()
+(gone / "inner" / "locked.txt").write_text("x")
+os.chmod(gone / "inner" / "locked.txt", _stat.S_IREAD)     # read-only goes too
+bin_ = Bin()
+done = wd.delete_wallpaper(gone, unsubscribe=steam(), recycle=bin_, permanent=True)
+check("a folder is erased, read-only files and all, and the bin is not used",
+      done == Deleted(str(gone), "", True) and not gone.exists() and bin_.taken == [])
+stuck = folder("projects", "myprojects", "stuck")
+try:
+    wd.delete_wallpaper(stuck, unsubscribe=steam(), erase=lambda p: False, permanent=True)
+    said = ""
+except DeleteError as err:
+    said = str(err)
+check("a folder Windows will not erase: an error that says part may be gone",
+      "part of it may already be gone" in said and stuck.is_dir())
+item = folder("steamapps", "workshop", "content", "431960", "1700000009")
+done = wd.delete_wallpapers([item], unsubscribe_many=lambda ids: {i: True for i in ids},
+                            recycle=Bin(), permanent=True)
+check("a selection is erased too, unsubscribed first",
+      done == [Deleted(str(item), "1700000009", True)] and not item.exists())
+
 print("-- the question and the answer --")
 question = delete_dialog("Harbour Lights", str(MYPROJECTS / "harbour"), None)
 check("a plain folder: Delete, with Cancel the safe default",
       question._confirm.text() == "Delete" and question._cancel.isDefault())
 workshop_question = delete_dialog("Moth", str(WORKSHOP / "1700000005"), None)
+forever = delete_dialog("Harbour Lights", str(MYPROJECTS / "harbour"), None, permanent=True)
+check("set to permanent, the question says it cannot be restored",
+      "cannot be restored" in forever._body.text())
 check("a Workshop item: unsubscribe and delete, by its id",
       workshop_question._confirm.text() == "Unsubscribe and delete")
 check("the toasts: in the bin; unsubscribed and in the bin; and why not",
       deleted_words("Harbour", Deleted("x")) == ("ok", "“Harbour” is in the Recycle Bin.")
       and deleted_words("Moth", Deleted("x", "17")) == (
           "ok", "Unsubscribed from “Moth” and moved its folder to the Recycle Bin.")
+      and deleted_words("Harbour", Deleted("x", "", True)) == ("ok", "“Harbour” is deleted.")
+      and deleted_words("Moth", Deleted("x", "17", True)) == (
+          "ok", "Unsubscribed from “Moth” and deleted its folder.")
       and deleted_words("Pine", DeleteError("it is not there any more.")) == (
           "danger", "Could not delete “Pine”: it is not there any more."))
 

@@ -43,6 +43,16 @@ How the window shows things; applied at once, in every page.
 |---|---|---|
 | Preview size | The square wallpaper previews in the Tracker, Rotator, Review list and Creator tables, and the cards of the Tracker's grid: 120, 160, 200, 250 (the default) or 300 px. | `data/suite.json` (`appearance.preview_size`) |
 
+## Deleting
+
+| Field | What it is | Stored in |
+|---|---|---|
+| Delete wallpapers | What **Delete** does on the [Tracker](tracker.md#a-rows-actions), [Rotator](rotator.md) and [Cleaner](cleaner.md) rows: **Move to the Recycle Bin** (the default) or **Delete permanently**, which skips the Recycle Bin — nothing can be restored. The question before Delete says which. A Workshop item is unsubscribed first either way. | `data/suite.json` (`delete.permanent`) |
+
+Moving a wallpaper to the reserve, and the [reserve check](rotator.md#the-reserve-check),
+are not Delete and keep their own behaviour. See
+[the decision](decisions/2026-11-30-delete-mode.md).
+
 ## Wallpaper Engine
 
 - **config.json** — Wallpaper Engine's settings file, where the

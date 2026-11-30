@@ -140,7 +140,8 @@ def _finish(staged: Staged, dropped, recycle) -> str | Exception:
     """Publish what Steam let go of; put back, or keep, what it did not."""
     if staged.held is None:
         try:
-            delete_wallpaper(staged.source, unsubscribe=agreed(dropped), recycle=recycle)
+            delete_wallpaper(staged.source, unsubscribe=agreed(dropped), recycle=recycle,
+                             permanent=False)
         except Exception as err:  # noqa: BLE001 — reported on the row
             return OSError(f"The verified copy is kept at {staged.target}, but removing the "
                            f"Workshop source failed: {err}")
