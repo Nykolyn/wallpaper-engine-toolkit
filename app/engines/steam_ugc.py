@@ -44,6 +44,8 @@ APP_ID = 431960
 UGC_ACCESSOR = "SteamAPI_SteamUGC_v020"
 # Initialization and shutdown affect every caller in this process, across tools.
 _CONNECTION = threading.Lock()
+# Well under the ~100 pending unsubscriptions Steam keeps; the rest it forgets.
+UNSUBSCRIBE_BATCH = 50
 
 # ISteamUGC::GetItemState, as a bitmask.
 STATE_NONE = 0
@@ -296,10 +298,24 @@ class SteamUgc:
 
     def unsubscribe_many(self, item_ids: Sequence[str | int], wait: float = 0.0,
                          ) -> dict[str, ItemState]:
-        """Ask to drop every subscription first, then wait for them together:
-        a selection waits once, not once per item. Steam drops them one after
-        another (~0.4 s each), so `wait` is how long it may go without
-        dropping any, not a cap on the whole selection."""
+        """Drop many subscriptions, UNSUBSCRIBE_BATCH at a time: Steam silently
+        forgets requests past ~100 pending (156 asked → exactly 100 dropped).
+        Whatever a batch leaves subscribed is asked for once more."""
+        item_ids = [str(i) for i in item_ids]
+        states: dict[str, ItemState] = {}
+        for start in range(0, len(item_ids), UNSUBSCRIBE_BATCH):
+            batch = self._unsubscribe_batch(item_ids[start:start + UNSUBSCRIBE_BATCH], wait)
+            left = [i for i, s in batch.items() if s.subscribed]
+            if left:
+                self._log(f"Steam kept {len(left)} item(s); asking again")
+                batch.update(self._unsubscribe_batch(left, wait))
+            states.update(batch)
+        return states
+
+    def _unsubscribe_batch(self, item_ids: list[str], wait: float) -> dict[str, ItemState]:
+        """Ask for every item first, then wait for them together. Steam drops
+        them one after another (~0.1-0.7 s each), so `wait` is how long it may
+        go without dropping any, not a cap on the whole batch."""
         ugc = self._require()
         for item_id in item_ids:
             self._lib.SteamAPI_ISteamUGC_UnsubscribeItem(ugc, int(item_id))

@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cleaner unsubscribes from the whole selection, however large.** Steam
+  keeps only about 100 unsubscription requests pending and forgets the rest,
+  so selections over 100 always failed on the excess ("Steam still lists it as
+  subscribed"). Cleaner now asks 50 at a time and asks once more for any that
+  Steam kept.
+
 ## [4.11.6] - 2026-11-30
 
 ### Added

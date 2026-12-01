@@ -304,7 +304,37 @@ class CleanerTests(unittest.TestCase):
             stalled, clock[0] = True, 0.0
             states = ugc.unsubscribe_many(list(subscribed), wait=0.25)
             self.assertTrue(states["0"].subscribed)
-            self.assertLess(clock[0], 0.5)
+            self.assertLess(clock[0], 0.75)   # one wait, then one more for the re-ask
+
+    def test_unsubscribe_many_survives_steams_pending_limit(self):
+        """Steam forgets requests past 100 pending (156 asked → exactly 100
+        dropped, on a real run). Batches keep every request inside the limit,
+        and one it forgot anyway is asked for again."""
+        from app.engines import steam_ugc
+        from app.engines.steam_ugc import STATE_INSTALLED, STATE_SUBSCRIBED, SteamUgc
+        subscribed = {str(i): True for i in range(156)}
+        queue, forget_once = [], {"7"}
+        class Lib:
+            def SteamAPI_ISteamUGC_UnsubscribeItem(self, _ugc, item):
+                if len(queue) < 100 and str(item) not in forget_once:
+                    queue.append(str(item))
+                forget_once.discard(str(item))
+            def SteamAPI_ISteamUGC_GetItemState(self, _ugc, item):
+                return STATE_INSTALLED | (STATE_SUBSCRIBED if subscribed[str(item)] else 0)
+            def SteamAPI_RunCallbacks(self):
+                for _ in range(5):
+                    if queue:
+                        subscribed[queue.pop(0)] = False
+        clock = [0.0]
+        def sleep(seconds):
+            clock[0] += seconds
+        ugc = SteamUgc(dll="missing.dll")
+        ugc._lib, ugc._ugc = Lib(), 1
+        with patch.object(steam_ugc.time, "monotonic", lambda: clock[0]), \
+                patch.object(steam_ugc.time, "sleep", sleep):
+            states = ugc.unsubscribe_many(list(subscribed), wait=5)
+        self.assertEqual([i for i, s in states.items() if s.subscribed], [])
+        self.assertEqual(len(states), 156)
 
     def test_batch_delete_asks_steam_once_and_reports_each(self):
         from app.engines.wallpaper_delete import DeleteError, delete_wallpapers

@@ -50,8 +50,11 @@ Tick the first column to select rows. **Select all** (or Ctrl+A in the table)
 selects every visible row; repeat to clear the selection. Space toggles the
 focused row. **Delete selected** and **Move selected to reserve** ask once for
 the entire selection and process it in the background. Steam is opened once
-for the whole selection: every unsubscription is asked for first, then they
-are awaited together, and the folders go to the Recycle Bin one by one (or are
+for the whole selection: unsubscriptions are asked for 50 at a time, because
+Steam forgets requests past about 100 pending, and each batch is awaited
+together; a wallpaper Steam kept is asked for once more
+([why](decisions/2026-12-01-cleaner-unsubscribe-batches.md)), and the folders go
+to the Recycle Bin one by one (or are
 [deleted permanently](settings.md#deleting) if Settings says so).
 Steam drops them one after another, about 0.4 s each, so the wait lasts as
 long as Steam keeps dropping them and gives up only after 5 s without one
