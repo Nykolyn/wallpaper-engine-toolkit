@@ -25,7 +25,8 @@ unsubscribed item only after Wallpaper Engine quits, so the folder would
 reappear in Cleaner's lists until then, and the Recycle Bin is the only way
 back for a wallpaper Workshop no longer has.
 
-**Consequences.** Steam still drops the items one after another (~0.4 s
+**Consequences.** Steam forgets requests past about 100 pending, so they are
+sent 50 at a time: see [Cleaner unsubscribes 50 at a time](2026-12-01-cleaner-unsubscribe-batches.md). Steam still drops the items one after another (~0.4 s
 each), so the wait ends only after 5 s in which Steam dropped none: a first
 cap that grew with the selection gave up on 29 of 57. A move on one volume leaves nothing in the Recycle Bin: the
 wallpaper is in the reserve. A folder Wallpaper Engine is showing refuses the
