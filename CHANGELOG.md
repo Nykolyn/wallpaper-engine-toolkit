@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.11.8] - 2026-12-11
+
 ### Fixed
 
 - **The countdown and the Tracker work with Wallpaper Engine 2.9.** Its update
@@ -2157,7 +2159,8 @@ restructured yet; the tabs keep their layout and take on the new look.
   was right for one library and wrong for every other. Nothing is tagged now
   unless you ask for it.
 
-[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.7...HEAD
+[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.8...HEAD
+[4.11.8]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.7...v4.11.8
 [4.11.7]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.6...v4.11.7
 [4.11.6]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.5...v4.11.6
 [4.11.5]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.4...v4.11.5
