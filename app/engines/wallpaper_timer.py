@@ -6,7 +6,7 @@ openProfile, closeWallpaper, applyProperties, nextWallpaper, hideIcons,
 showIcons, revealWallpaper and getWallpaper, and none of them reports time.
 What it does have, found by reading its binary and watching it run, is two
 files beside it in `bin/`, both in a small length-prefixed format of its own
-(magic `PLPV0005`, every string a u32 length and its bytes):
+(magic `PLPV0005`, `PLPV0008` from 2.9; every string a u32 length and its bytes):
 
 * ``playliststate.bin`` — per monitor, the wallpaper on screen and the playlist
   entries this pass has not reached yet. It is rewritten **every time a
@@ -57,7 +57,8 @@ from ..settings import app_data_dir
 from . import we_memory
 
 STATE_FILE = Path("bin") / "playliststate.bin"
-MAGIC = "PLPV0005"
+MAGIC = "PLPV0005"                   # up to Wallpaper Engine 2.8
+MAGIC_V8 = "PLPV0008"                # 2.9 and later: see read_state_file
 SECTION = "wallpaperconfig"          # the desktop; the other sections are empty
 
 # A change seen this soon after Wallpaper Engine started is marked approximate.
@@ -122,6 +123,9 @@ class StateMonitor:
     # file seen, meaning unknown, so carried through untouched.
     mark: int = 0
     marks: list[int] = field(default_factory=list)
+    # PLPV0008 only: the four u32s between the current wallpaper and the pass
+    # number (0, 0, 1, 0 in every file seen), carried through untouched.
+    head: tuple[int, ...] = (0, 0, 1, 0)
 
     def start_over(self, items: list[str], current: str) -> None:
         """A fresh pass: `current` on screen, every other item still to come."""
@@ -135,6 +139,7 @@ class StateMonitor:
 class StateSection:
     name: str
     monitors: list[StateMonitor] = field(default_factory=list)
+    magic: str = MAGIC                # which layout the file was in, to write it back so
 
 
 def read_state_file(data: bytes, errors: str = "surrogateescape") -> list[StateSection]:
@@ -143,7 +148,9 @@ def read_state_file(data: bytes, errors: str = "surrogateescape") -> list[StateS
     The layout, confirmed by a parser that consumes the real file to its last
     byte: magic, a section count, then per section its name, a monitor count,
     and per monitor its name, a u32, the current wallpaper, a u32, a count, and
-    that many (path, u32) entries still waiting in this pass. Raises ValueError
+    that many (path, u32) entries still waiting in this pass. PLPV0008
+    (Wallpaper Engine 2.9) has per monitor its name, the current wallpaper, four
+    u32s (`head`), the pass number, the count and the entries. Raises ValueError
     on anything that does not fit. With the default `errors` the bytes of every
     path survive a write back exactly, whatever they are.
     """
@@ -166,21 +173,29 @@ def read_state_file(data: bytes, errors: str = "surrogateescape") -> list[StateS
         offset += n
         return value
 
-    if text() != MAGIC:
-        raise ValueError("not a PLPV0005 playlist state")
+    magic = text()
+    if magic not in (MAGIC, MAGIC_V8):
+        raise ValueError(f"not a playlist state this toolkit knows ({magic[:8]!r})")
     sections: list[StateSection] = []
     for _ in range(u32()):
-        section = StateSection(text())
+        section = StateSection(text(), magic=magic)
         for _ in range(u32()):
             name = text()
-            instance = u32()
-            monitor = StateMonitor(name=name, instance=instance, current=text())
-            monitor.mark = u32()
+            if magic == MAGIC:
+                instance = u32()
+                monitor = StateMonitor(name=name, instance=instance, current=text())
+                monitor.mark = u32()
+            else:
+                monitor = StateMonitor(name=name, instance=0, current=text())
+                monitor.head = tuple(u32() for _ in range(4))
+                monitor.instance = u32()
             for _ in range(u32()):
                 monitor.waiting.append(text())
                 monitor.marks.append(u32())
             section.monitors.append(monitor)
         sections.append(section)
+    if offset != len(data):
+        raise ValueError("playliststate.bin has more in it than its layout")
     return sections
 
 
@@ -196,16 +211,23 @@ def write_state_file(sections: list[StateSection]) -> bytes:
         u32(len(raw))
         out.extend(raw)
 
-    text(MAGIC)
+    magic = sections[0].magic if sections else MAGIC
+    text(magic)
     u32(len(sections))
     for section in sections:
         text(section.name)
         u32(len(section.monitors))
         for monitor in section.monitors:
             text(monitor.name)
-            u32(monitor.instance)
-            text(monitor.current)
-            u32(monitor.mark)
+            if magic == MAGIC:
+                u32(monitor.instance)
+                text(monitor.current)
+                u32(monitor.mark)
+            else:
+                text(monitor.current)
+                for value in monitor.head:
+                    u32(value)
+                u32(monitor.instance)
             u32(len(monitor.waiting))
             marks = monitor.marks + [0] * (len(monitor.waiting) - len(monitor.marks))
             for path, mark in zip(monitor.waiting, marks):
@@ -989,7 +1011,7 @@ class WallpaperTimer:
                 # Wallpaper Engine restarted, a monitor went away: the object is gone.
                 self._drop(monitor)
                 continue
-            if reading.instance == want.instance:
+            if reading.instance is None or reading.instance == want.instance:
                 self._mismatch.pop(monitor, None)
             else:
                 # Either the state file has not caught up with a re-applied

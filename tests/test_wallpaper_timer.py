@@ -77,6 +77,36 @@ for label, broken in (("a file that is not a playlist state", text("NOTMAGIC") +
     check(f"{label} is refused rather than half-read", refused)
 
 
+def state_bytes_v8(monitors: dict[str, tuple[str, int, list[str]]]) -> bytes:
+    """playliststate.bin as Wallpaper Engine 2.9 lays it out (PLPV0008): the pass
+    number moved after the current wallpaper, behind four u32s (0, 0, 1, 0)."""
+    out = text(wt.MAGIC_V8) + struct.pack("<I", 1)
+    out += text(wt.SECTION) + struct.pack("<I", len(monitors))
+    for name, (current, instance, waiting) in monitors.items():
+        out += text(name) + text(current) + struct.pack("<5I", 0, 0, 1, 0, instance)
+        out += struct.pack("<I", len(waiting))
+        for path in waiting:
+            out += text(path) + struct.pack("<I", 0)
+    return out
+
+
+v8 = state_bytes_v8({"Monitor0": ("W:/b/other.pkg", 3078, ["W:/b/1.mp4"]),
+                     "Monitor1": ("W:/a/current.mp4", 134, ["W:/a/x.mp4", "W:/a/y.mp4"])})
+decks = wt.parse_playlist_state(v8)
+check("a 2.9 state file is read too", decks["Monitor1"].waiting == ["W:/a/x.mp4", "W:/a/y.mp4"]
+      and decks["Monitor1"].current == "W:/a/current.mp4")
+check("with its pass number", decks["Monitor1"].instance == 134 and decks["Monitor0"].instance == 3078)
+check("and written back byte for byte, in its own layout",
+      wt.write_state_file(wt.read_state_file(v8)) == v8)
+check("a 2.8 file is still written back as 2.8", wt.write_state_file(wt.read_state_file(blob)) == blob)
+try:
+    wt.read_state_file(v8 + b"\0")
+    refused = False
+except ValueError:
+    refused = True
+check("a file with more in it than its layout is refused", refused)
+
+
 # ---- Following the two files ---------------------------------------------------
 #
 # The countdown and the tracker share one watcher, which reads each file again
@@ -398,13 +428,18 @@ check("nor if Wallpaper Engine itself was restarted in between",
 import app.engines.we_memory as wm        # noqa: E402
 
 
-def playlist_object(monitor, instance=84, delay=10.0, timer=123.5, transition=1500):
+OLD, NEW = wm.LAYOUTS          # up to Wallpaper Engine 2.8, and 2.9
+
+
+def playlist_object(monitor, instance=84, delay=10.0, timer=123.5, transition=1500,
+                    layout=OLD):
     block = bytearray(wm.BLOCK)
     block[0:32] = wm.signature(monitor)
-    struct.pack_into("<f", block, wm.DELAY_OFF, delay)
-    struct.pack_into("<I", block, wm.INSTANCE_OFF, instance)
-    struct.pack_into("<f", block, wm.TIMER_OFF, timer)
-    struct.pack_into("<i", block, wm.TRANSITION_OFF, transition)
+    struct.pack_into("<f", block, layout.delay, delay)
+    if layout.instance is not None:
+        struct.pack_into("<I", block, layout.instance, instance)
+    struct.pack_into("<f", block, layout.timer, timer)
+    struct.pack_into("<i", block, layout.transition, transition)
     return bytes(block)
 
 
@@ -441,7 +476,7 @@ class FakeMemory:
                 struct.pack_into(fmt, data, name_address - base + offset, value)
 
     def poke_timer(self, name_address, value):
-        self.poke(name_address, wm.TIMER_OFF, "<f", value)
+        self.poke(name_address, OLD.timer, "<f", value)
 
     def close(self):
         pass
@@ -465,6 +500,19 @@ for label, block in (("another monitor's name", playlist_object("Monitor0")),
                      ("a negative timer", playlist_object("Monitor1", timer=-1.0)),
                      ("a block cut short", playlist_object("Monitor1")[:100])):
     check(f"{label} is not taken for the object", wm.check_block(block, want1) is None)
+
+# Wallpaper Engine 2.9 moved the fields and keeps no pass number in the object.
+check("a 2.9 object gives its timer",
+      wm.check_block(playlist_object("Monitor1", layout=NEW), want1).timer == 123.5)
+check("and no pass number, so a pass number never rules it out",
+      wm.check_block(playlist_object("Monitor1", layout=NEW), want1).instance is None)
+for label, block in (("another monitor's name", playlist_object("Monitor0", layout=NEW)),
+                     ("a different delay", playlist_object("Monitor1", delay=5.0, layout=NEW)),
+                     ("a different transition",
+                      playlist_object("Monitor1", transition=1000, layout=NEW)),
+                     ("a timer past any possible delay",
+                      playlist_object("Monitor1", timer=5000.0, layout=NEW))):
+    check(f"in 2.9, {label} is not taken for the object", wm.check_block(block, want1) is None)
 
 noise = bytes(range(256)) * 64
 decoy = playlist_object("Monitor1", instance=999)          # right name, wrong object
@@ -615,7 +663,7 @@ renumber = wt.WallpaperTimer(str(config), find_engine=lambda: engine["proc"],
                              open_memory=lambda pid: held, background=False)
 check("the object is found by searching, once",
       renumber.tick()["Monitor1"].exact and searches["n"] == 1)
-held.poke(held_at, wm.INSTANCE_OFF, "<I", 85)
+held.poke(held_at, OLD.instance, "<I", 85)
 now["t"] += 1
 check("a renumbered pass does not lose the timer", renumber.tick()["Monitor1"].exact)
 check("and does not start another search", searches["n"] == 1)
