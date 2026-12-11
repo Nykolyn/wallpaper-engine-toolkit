@@ -62,6 +62,7 @@ edited in place, with the pull request added to `source`.
 | 2026-11-26 | [Creator renders four previews at once, in one ffmpeg pass each](2026-11-26-creator-parallel-previews.md) | engine |
 | 2026-11-26 | [Cleaner asks Steam once per selection, and moves to the reserve by renaming](2026-11-26-cleaner-batch-steam-and-rename.md) | engine, steam |
 | 2026-12-01 | [Cleaner unsubscribes 50 at a time, and asks again for what Steam kept](2026-12-01-cleaner-unsubscribe-batches.md) | engine, steam |
+| 2026-12-11 | [Read both Wallpaper Engine layouts, the 2.8 one and the 2.9 one](2026-12-11-wallpaper-engine-2-9-layouts.md) | engine, tracker |
 
 Longer design write-ups that led to some of these are in
 [`superpowers/specs`](../superpowers/specs/) and their build plans in

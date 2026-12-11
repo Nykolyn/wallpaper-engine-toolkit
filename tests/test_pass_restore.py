@@ -149,6 +149,10 @@ check("but not for a rebuild that began the pass",
       pr.find_restorable(reset_state(), "Monitor1", atimes,
                          rewritten=lambda: (START - timedelta(seconds=5)).timestamp())[0]
       is not None)
+check("nor for one written seconds after the pass it began was dated",
+      pr.find_restorable(reset_state(), "Monitor1", atimes,
+                         rewritten=lambda: (START + timedelta(seconds=3)).timestamp())[0]
+      is not None)
 check("refuses an untracked monitor",
       pr.find_restorable(reset_state(), "Monitor7", atimes)
       == (None, "Nothing is tracked on Monitor7 yet."))

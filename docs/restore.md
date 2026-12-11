@@ -29,8 +29,11 @@ Each tracked monitor has a panel:
 When a pass cannot be restored, the panel says why: Wallpaper Engine has not
 thrown one away there, it was already restored, the playlist was renamed or
 changed since (fewer than 90% of the shown wallpapers are still in it), or the
-pass had already been shown to the end. A pass the Rotator began is never
-offered: that start over was meant.
+pass had already been shown to the end. A start over the Rotator made is never
+offered: that was meant. The Rotator's rewrite is told apart by its time — one
+written while the pass ran — and the rewrite that *began* the pass, a few
+seconds after the pass is dated, does not count (anything within two minutes
+of its start).
 
 A monitor restored unasked is not restored unasked again for ten minutes, so a
 screen that keeps dropping out cannot start a loop; the button still works.

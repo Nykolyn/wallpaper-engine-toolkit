@@ -614,14 +614,22 @@ states).
 
 Wallpaper Engine does not publish its timer. Its `-control` commands report no
 time and it keeps no pipe open to ask. It does keep two files in `bin/` in a
-small length-prefixed format of its own (magic `PLPV0005`), both decoded here
-exactly:
+small length-prefixed format of its own (magic `PLPV0005` up to Wallpaper
+Engine 2.8, `PLPV0008` from 2.9), both decoded here exactly:
 
 - `playliststate.bin` — per monitor, the wallpaper on screen and the entries
   this pass has not reached. **Rewritten at every change, to the second.** Its
   modification time is the one exact clock available.
 - `playliststatetime.bin` — the seconds each timer had run, but written only as
   Wallpaper Engine exits, so it cannot follow a running timer and is unused.
+
+Wallpaper Engine 2.9 changed the state file's layout: the pass number moved from
+beside the monitor's name to after the wallpaper on screen, behind four numbers
+(0, 0, 1, 0 in every file seen) that are kept as they are. What the deck means
+did not change — the entries still to come, in playlist order, and the one put
+on screen leaves it. Both layouts are read, and a file is written back in the
+layout it was read in. See
+[Wallpaper Engine 2.9](decisions/2026-12-11-wallpaper-engine-2-9-layouts.md).
 
 **The timer is the playlist's `delay` of *playing* time**, measured rather than
 assumed: changes on a 10-minute playlist at 14:53:46, 15:03:46, 15:13:45,
@@ -648,7 +656,10 @@ object that describes itself: the monitor's name as a short `std::string`, then
 at fixed offsets the delay in minutes (+88), the playlist instance number
 (+104), the timer in seconds (+108) and the transition in milliseconds (+116).
 Nothing else in memory matches all five, so the object is found by searching for
-the name and checking the rest against `config.json` and the state file. Access
+the name and checking the rest against `config.json` and the state file.
+Wallpaper Engine 2.9 moved them — delay +112, timer +124, transition +148 — and
+keeps no pass number in the object; both layouts are tried, and a 2.9 object is
+recognised by name, delay, transition and a plausible timer. Access
 is read-only (`PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`); nothing is ever
 written.
 

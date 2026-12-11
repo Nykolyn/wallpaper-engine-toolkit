@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The countdown and the Tracker work with Wallpaper Engine 2.9.** Its update
+  changed the layout of `playliststate.bin` (now `PLPV0008`) and of the
+  playlist timer in its memory, so the toolkit could read neither: the
+  countdown fell back to an estimate and the Tracker stopped following
+  changes. Both layouts are now read, the 2.8 one and the 2.9 one.
+- **Restore works for the Rotator's monitor again.** A Rotator run rewrites the
+  playlist a few seconds after the pass it starts is dated, and that rewrite
+  was taken for a rebuild in the middle of the pass, so every reset there was
+  refused as "The Rotator rebuilt this playlist". A rewrite within two minutes
+  of the pass's start is now taken for the one that began it.
+
 ## [4.11.7] - 2026-12-01
 
 ### Fixed

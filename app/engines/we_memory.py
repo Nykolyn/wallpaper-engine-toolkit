@@ -25,6 +25,16 @@ guessing, and no pointer path that a Wallpaper Engine update would silently
 move. If an update does change the layout, the search simply finds nothing and
 the countdown falls back to its outside estimate.
 
+**Wallpaper Engine 2.9** (measured on 2.9.3, 2026-12-11) moved the fields and
+dropped the pass number from the object:
+
+    +112  float32  delay, in minutes
+    +124  float32  seconds this wallpaper has run   <- the timer
+    +148  int32    transition time in ms
+
+Both layouts are tried; a 2.9 object is checked on name, delay, transition and
+a plausible timer, and its reading carries no pass number.
+
 **What a search costs the process being read.** ReadProcessMemory copies out of
 the other process while attached to it, and how long one call takes is what
 matters, not how many: on this machine a read runs at 76 MB/s whatever its size,
@@ -56,11 +66,20 @@ from typing import Callable, Iterable, Iterator, Protocol, Sequence
 # Offsets from the start of the monitor name, for the 64-bit build.
 NAME_SIZE_OFF = 16
 NAME_CAP_OFF = 24
-DELAY_OFF = 88
-INSTANCE_OFF = 104
-TIMER_OFF = 108
-TRANSITION_OFF = 116
-BLOCK = 124
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where one Wallpaper Engine version keeps the fields of a playlist object."""
+    delay: int
+    timer: int
+    transition: int
+    instance: int | None       # None: this version keeps no pass number here
+
+
+LAYOUTS = (Layout(delay=88, timer=108, transition=116, instance=104),     # up to 2.8
+           Layout(delay=112, timer=124, transition=148, instance=None))   # 2.9
+BLOCK = max(l.transition for l in LAYOUTS) + 4
 
 # Memory is read in pieces of this size, overlapping by a whole object so one
 # lying across the boundary between two pieces is not missed. Small pieces cost
@@ -92,9 +111,10 @@ class Expected:
 
 @dataclass(frozen=True)
 class Reading:
-    """What a playlist object says: the timer, and which pass it belongs to."""
+    """What a playlist object says: the timer, and which pass it belongs to
+    (None where the object keeps no pass number)."""
     timer: float
-    instance: int
+    instance: int | None
 
 
 @dataclass(frozen=True)
@@ -129,16 +149,20 @@ def check_block(block: bytes, want: Expected, *, instance: bool = True) -> Readi
     """
     if len(block) < BLOCK or not block.startswith(signature(want.monitor)):
         return None
-    delay = struct.unpack_from("<f", block, DELAY_OFF)[0]
-    found = struct.unpack_from("<I", block, INSTANCE_OFF)[0]
-    timer = struct.unpack_from("<f", block, TIMER_OFF)[0]
-    transition = struct.unpack_from("<i", block, TRANSITION_OFF)[0]
-    if (abs(delay - want.delay_minutes) > 1e-3 or transition != want.transition_ms
-            or not 0.0 <= timer <= want.limit):
-        return None
-    if instance and found != want.instance:
-        return None
-    return Reading(timer, found)
+    for layout in LAYOUTS:
+        delay = struct.unpack_from("<f", block, layout.delay)[0]
+        timer = struct.unpack_from("<f", block, layout.timer)[0]
+        transition = struct.unpack_from("<i", block, layout.transition)[0]
+        if (abs(delay - want.delay_minutes) > 1e-3 or transition != want.transition_ms
+                or not 0.0 <= timer <= want.limit):
+            continue
+        if layout.instance is None:
+            return Reading(timer, None)
+        found = struct.unpack_from("<I", block, layout.instance)[0]
+        if instance and found != want.instance:
+            return None
+        return Reading(timer, found)
+    return None
 
 
 def read_timer(memory: Memory, address: int, want: Expected,

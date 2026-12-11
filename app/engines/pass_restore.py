@@ -31,6 +31,9 @@ from .wallpaper_timer import SECTION, STATE_FILE, read_state_file, write_state_f
 # A playlist is still the one the pass ran on when it keeps its name and at
 # least this share of what the pass had shown.
 SAME_PLAYLIST_SHARE = 0.9
+# A Rotator run dates its pass first and rewrites the playlist a few seconds
+# later (3 s on 2026-12-06): a rewrite this soon after the start began the pass.
+OWN_REWRITE_S = 120
 
 
 @dataclass
@@ -80,7 +83,7 @@ def find_restorable(state: TrackerState, monitor: str,
         return None, "That pass was already restored."
     stamp = rewritten()
     if (stamp is not None and datetime.strptime(entry["started"], TIME_FMT).timestamp()
-            <= stamp <= datetime.strptime(entry["ended"], TIME_FMT).timestamp()):
+            + OWN_REWRITE_S < stamp <= datetime.strptime(entry["ended"], TIME_FMT).timestamp()):
         return None, "The Rotator rebuilt this playlist; that start over was meant."
     items, gone = set(current.items), set(current.missing)
     if "shown" in entry:
