@@ -8,9 +8,13 @@ changelog metadata it prepares.
 
 ## The loop
 
+**Start every piece of work from the latest `main`** — reading the code to
+understand a bug counts. A local `main` goes stale without saying so, and code
+read from it may already have been rewritten upstream.
+
 ```
 git switch main
-git pull                                  # start from what is on GitHub
+git pull --ff-only                        # start from what is on GitHub
 git switch -c short-branch-name           # never commit to main directly
 
 # ...make the change...

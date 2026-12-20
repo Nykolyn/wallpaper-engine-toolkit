@@ -761,6 +761,22 @@ check("the sizes come from the map config.json keeps", wt.monitor_resolutions(CO
       == {"Monitor1": "2560×1440"} and wt.monitor_resolutions(None) == {})
 wt.display_rects = real_rects
 
+print("-- a saved timer from before this boot --")
+install = TMP / "stale_timer"
+(install / "bin").mkdir(parents=True)
+saved = install / wt.TIME_FILE
+saved.write_bytes(b"x")
+os.utime(saved, (1000, 1000))
+check("one saved before the boot is kept until asked", saved.exists())
+check("is dropped when the boot came after it", wt.drop_stale_saved_timer(install, booted=2000)
+      and not saved.exists())
+saved.write_bytes(b"x")
+os.utime(saved, (3000, 3000))
+check("one saved since the boot (a restart's) is left alone",
+      not wt.drop_stale_saved_timer(install, booted=2000) and saved.exists())
+check("no file is nothing to do", not wt.drop_stale_saved_timer(TMP / "nowhere", booted=2000))
+check("the boot is in the past", 0 < wt.boot_time() < __import__("time").time())
+
 print()
 print("PASSED %d/%d" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

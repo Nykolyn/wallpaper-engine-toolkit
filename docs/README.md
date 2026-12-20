@@ -72,7 +72,9 @@ either is written here in the same pull request.
 
 Rotation writes to Wallpaper Engine — see
 [the Rotator](rotator.md#wallpaper-engines-playlist). The Tracker reads
-`config.json` and the files in `bin/`; it never changes them. Rotation moves
+`config.json` and the files in `bin/`; it never changes them, except that the
+tray removes a `playliststatetime.bin` saved before this boot (see
+[the Tracker](tracker.md)). Rotation moves
 *your* folders between *your* directories. The one action that reaches outside the machine is
 subscribing to a workshop item, which is a deliberate click in the
 [gallery](gallery.md#subscribing).

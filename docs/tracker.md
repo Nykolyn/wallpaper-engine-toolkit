@@ -621,7 +621,16 @@ Engine 2.8, `PLPV0008` from 2.9), both decoded here exactly:
   this pass has not reached. **Rewritten at every change, to the second.** Its
   modification time is the one exact clock available.
 - `playliststatetime.bin` — the seconds each timer had run, but written only as
-  Wallpaper Engine exits, so it cannot follow a running timer and is unused.
+  Wallpaper Engine exits, so it cannot follow a running timer. Wallpaper Engine
+  reads it as it starts and carries each timer on by the time since it was
+  saved. A Windows shutdown ends Wallpaper Engine without saving it, so at the
+  next start the file is the one from the last clean quit, hours old, and the
+  first wallpaper on each monitor ran for whatever was left of the delay — often
+  a minute or two. The tray removes the file when it starts if it was saved
+  before this boot, and Wallpaper Engine then starts every timer at 0. One saved
+  since the boot (a Rotator run, a Restore, a Quit from its tray) is left to do
+  what it is for. See
+  [Saved timers from before the boot](decisions/2026-12-20-stale-saved-timers.md).
 
 Wallpaper Engine 2.9 changed the state file's layout: the pass number moved from
 beside the monitor's name to after the wallpaper on screen, behind four numbers
