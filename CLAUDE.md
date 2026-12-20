@@ -35,6 +35,12 @@ knowledge belongs in private assistant memory, not here. See
 
 ## Working rules
 
+- **Start from the latest `main`, every time.** Before any work — reading code
+  to answer a question included — run `git fetch origin`, fast-forward the local
+  `main` (`git pull --ff-only` when it is checked out and clean), and read and
+  branch from `origin/main`. A local `main` falls behind without a sign: on
+  2026-12-20 it was 14 merged pull requests behind, and an investigation ran on
+  code that was no longer the project's.
 - Every change goes through a pull request from a branch off `origin/main`;
   merging is the owner's call. [CONTRIBUTING.md](CONTRIBUTING.md) has the loop.
 - Changes are written up under `## [Unreleased]` in CHANGELOG.md; the version is

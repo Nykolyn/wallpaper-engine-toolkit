@@ -15,7 +15,14 @@ files beside it in `bin/`, both in a small length-prefixed format of its own
   exact clock a program can read, and it is what every countdown starts from.
 * ``playliststatetime.bin`` — per monitor, the seconds the timer had run, and
   the moment they were saved. It is only written as Wallpaper Engine exits, so
-  it says nothing about a timer that is running. It is not used here.
+  it says nothing about a timer that is running. Wallpaper Engine reads it
+  as it starts and carries each timer on by the time since it was saved
+  (measured on 2.9: 399 s saved, started 61 s later at 460 s; 556 s became
+  the next wallpaper with 17 s run). A Windows shutdown ends it without saving,
+  so the file left from the last clean quit is hours old at the next start and
+  the first wallpaper gets whatever is left of a delay. The tray drops a file
+  saved before this boot (`drop_stale_saved_timer`); no file starts every timer
+  at 0.
 
 Everything between two changes has to be worked out, and the rule turned out
 to be simple and exact. The timer is the playlist's `delay` in seconds of
@@ -60,6 +67,28 @@ STATE_FILE = Path("bin") / "playliststate.bin"
 MAGIC = "PLPV0005"                   # up to Wallpaper Engine 2.8
 MAGIC_V8 = "PLPV0008"                # 2.9 and later: see read_state_file
 SECTION = "wallpaperconfig"          # the desktop; the other sections are empty
+TIME_FILE = Path("bin") / "playliststatetime.bin"
+
+
+def boot_time() -> float:
+    """When Windows started, as a Unix time."""
+    return time.time() - ctypes.windll.kernel32.GetTickCount64() / 1000
+
+
+def drop_stale_saved_timer(install_dir: str | Path, booted: float | None = None) -> bool:
+    """Remove Wallpaper Engine's saved timers if they predate this boot; True if removed.
+
+    One saved since the boot is a restart's (the Rotator's, Restore's, a tray
+    Quit) and carries on as Wallpaper Engine means it to.
+    """
+    path = Path(install_dir) / TIME_FILE
+    try:
+        if path.stat().st_mtime >= (boot_time() if booted is None else booted):
+            return False
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 # A change seen this soon after Wallpaper Engine started is marked approximate.
 # A precaution rather than a measurement: the one start that seemed to break the

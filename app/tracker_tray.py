@@ -148,6 +148,7 @@ class TrackerTray:
         self.feed.updated.connect(self._on_update)
         self.feed.config_changed.connect(self._build_clock)
         self.feed.failed.connect(log)
+        self.feed.noted.connect(log)
         self._build_clock()
 
         self.icon = QSystemTrayIcon(tray_icon(UNKNOWN))

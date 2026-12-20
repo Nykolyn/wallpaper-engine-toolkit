@@ -26,6 +26,7 @@ same worker, in the order they were asked for.
 from __future__ import annotations
 
 import ctypes
+import os
 import threading
 import traceback
 from collections import deque
@@ -36,7 +37,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .engines.tracker import (
     HEARTBEAT_SECONDS, WATCH_SECONDS, PollSchedule, Progress, Tracker, default_we_config)
-from .engines.wallpaper_timer import EngineFiles
+from .engines.wallpaper_timer import EngineFiles, drop_stale_saved_timer
 
 # The tray tracker holds this mutex for as long as it runs (tracker_tray), so
 # a second one does not start, and the window can tell it is counting.
@@ -119,6 +120,7 @@ class TrackerFeed(QObject):
     updated = Signal()            # `results`, `error` and `following` are new
     config_changed = Signal()     # a different config.json: `config_path` and `files` are new
     failed = Signal(str)          # a look or a request raised: the traceback, once per kind
+    noted = Signal(str)           # something done to Wallpaper Engine's files, for the log
 
     # From the worker, each queued to the window's thread. All but the answers
     # carry the generation of the config.json they are about, so nothing from
@@ -288,6 +290,14 @@ class TrackerFeed(QObject):
                     schedule = PollSchedule(tracker.files, heartbeat)
                     shared = None
                     send(self._built, generation, tracker.config_path, tracker.atime_ok)
+                    # Here, off the window's thread: the file is on the wallpaper disk.
+                    try:
+                        if tracker.config_path and drop_stale_saved_timer(
+                                os.path.dirname(tracker.config_path)):
+                            send(self.noted, "removed Wallpaper Engine's playliststatetime.bin "
+                                             "from before this boot, so its timers start at 0")
+                    except Exception:   # noqa: BLE001 — the count does not depend on it
+                        report("removing an old playliststatetime.bin")
                     wanted = True
                 elif kind == "heartbeat":
                     if schedule is not None:

@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first wallpaper after Wallpaper Engine starts runs its full delay.**
+  Wallpaper Engine carries each playlist timer on from `playliststatetime.bin`
+  by the time since it was saved, but a Windows shutdown never saves it, so
+  after a restart of the computer it used the file from the last clean quit,
+  hours old, and the first wallpaper changed after a minute or two instead of
+  ten. The tray now removes that file when it starts if it predates the boot;
+  a Rotator run or a Restore still carries its timers through.
+
 ## [4.11.8] - 2026-12-11
 
 ### Fixed
