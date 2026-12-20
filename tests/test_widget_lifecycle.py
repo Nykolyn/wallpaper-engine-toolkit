@@ -25,6 +25,7 @@ class Feed(QObject):
     updated = Signal()
     config_changed = Signal()
     failed = Signal(str)
+    noted = Signal(str)
 
     def __init__(self, *args):
         super().__init__()
