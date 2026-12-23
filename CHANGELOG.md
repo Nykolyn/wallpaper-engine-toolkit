@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.12.0] - 2026-12-23
+
 ### Added
 
 - **Favorites.** Every wallpaper in the Rotator's Reserve and Current and in the
@@ -2204,7 +2206,8 @@ restructured yet; the tabs keep their layout and take on the new look.
   was right for one library and wrong for every other. Nothing is tagged now
   unless you ask for it.
 
-[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.9...HEAD
+[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.12.0...HEAD
+[4.12.0]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.9...v4.12.0
 [4.11.9]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.8...v4.11.9
 [4.11.8]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.7...v4.11.8
 [4.11.7]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.6...v4.11.7
