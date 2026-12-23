@@ -35,6 +35,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from . import theme, tray_words as words, window_instance
 from .branding import DISPLAY_NAME
+from .favorites_service import FavoritesService
 from .hang_watch import HangWatch
 from .quit_request import QuitListener, tracker_server_name
 from .engines.tracker import FALLBACK_SECONDS, TIME_FMT, Progress, app_data_dir, pick_primary
@@ -132,6 +133,9 @@ class TrackerTray:
         self._restore_guard = None          # pass_restore.AutoGuard, made on first use
         self._restore_worker = None
         app.aboutToQuit.connect(self._finish_restore)
+        self.favorites = FavoritesService()
+        app.aboutToQuit.connect(self.favorites.stop)
+        self._poll_favorites = False        # every other tick
         self.countdowns: dict[str, Countdown] = {}
         self._icon_key = None
         self._clock_failed = False
@@ -210,6 +214,9 @@ class TrackerTray:
                 self._clock_failed = True
                 log("countdown failed, fill disabled:\n" + traceback.format_exc())
             self.countdowns = {}
+        self._poll_favorites = not self._poll_favorites
+        if self._poll_favorites:
+            self.favorites.poll()
         self._render_icon()
         self._sync_widget()
 

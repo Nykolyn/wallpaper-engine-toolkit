@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.stdout.reconfigure(errors="replace")
 
+from PySide6.QtCore import QTimer                                        # noqa: E402
 from PySide6.QtWidgets import QApplication                               # noqa: E402
 
 qt_app = QApplication(sys.argv)
@@ -136,6 +137,9 @@ settle(300)
 check(f"and none of it touched Steam's disk from the window's thread "
       f"({gui_guard.violations[:3]})", gui_guard.violations == [])
 window.feed.stop()
+check("the window has its favorites, read from a file that is not there and not made",
+      wait_for(lambda: window.favorites.value("X:/reserve/a") is False)
+      and not (TMP / "data" / "favorites.sqlite").exists())
 
 print("-- a chosen folder is not replaced --")
 steam_paths.forget()
@@ -169,6 +173,17 @@ settle(300)
 check(f"none of it on Steam's disk from the tray's thread ({gui_guard.violations[:3]})",
       gui_guard.violations == [])
 tray.feed.stop()
+
+check("the tray has its favorites", wait_for(lambda: tray.favorites.value("X:/reserve/a") is False))
+with patch.object(tray.favorites, "poll") as poll:
+    for _ in range(4):
+        tray._tick_clock()
+check("and looks for the window's changes every other second", poll.call_count == 2)
+QTimer.singleShot(0, qt_app.quit)
+qt_app.exec()
+check("they stop with the application, and still no file is made",
+      not any(owner.favorites._thread.is_alive() for owner in (window, window2, tray))
+      and not (TMP / "data" / "favorites.sqlite").exists())
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

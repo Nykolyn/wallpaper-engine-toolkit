@@ -11,6 +11,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
@@ -30,6 +31,13 @@ _SCHEMA = (
 )
 
 
+@lru_cache(maxsize=1 << 17)              # a page asks for 38 000 folders at a time
+def mark_key(folder: str | os.PathLike) -> tuple[str, str]:
+    """The table and the key a folder's mark is kept under. ValueError: no wallpaper's folder."""
+    item = workshop_id(folder)
+    return ("steam", item) if item else ("local", identity(Path(folder).name))
+
+
 @dataclass(frozen=True)
 class Favorites:
     """The file as it was read."""
@@ -41,11 +49,14 @@ class Favorites:
     problem: str = ""
 
     def value(self, folder: str | os.PathLike) -> bool | None:
+        return self.at(mark_key(folder))
+
+    def at(self, key: tuple[str, str]) -> bool | None:
         if self.problem:
             return None                          # "not known" must not pass for "not a favorite"
-        item = workshop_id(folder)
-        if not item:
-            return self.is_local(Path(folder).name)
+        table, item = key
+        if table == "local":
+            return item in self.local
         if item in self.gone:
             return self.gone[item]
         return None if self.steam is None else item in self.steam

@@ -408,6 +408,8 @@ class SteamUgc:
                              ctypes.c_int, ctypes.c_int, flag)
         deadline = time.monotonic() + wait
         while not completed(utils, call, ctypes.byref(failed)):
+            if self._cancelled():
+                raise InterruptedError("Steam operation stopped.")
             if time.monotonic() >= deadline:
                 raise UgcError("Steam did not answer in time")
             self._lib.SteamAPI_RunCallbacks()

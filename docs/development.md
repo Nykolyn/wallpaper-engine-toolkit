@@ -40,6 +40,7 @@ app/
 ├── tray_menu.py          the tray's menu: a QMenu that paints itself
 ├── tray_words.py         the tray's tooltip, menu hints and balloon copy; three small readers
 ├── tracker_feed.py       one tracker, looked at on a worker when Wallpaper Engine writes
+├── favorites_service.py  favorite marks, one service per process: clicks and Steam's list on a worker
 ├── autostart.py          the logon task, and the rename migration
 ├── external.py           starting other programs without the toolkit's own DLLs
 ├── services/             what the pages report their work to, and read the loop from:
@@ -59,10 +60,11 @@ app/
 │   ├── engine_control.py closing Wallpaper Engine as its tray does, starting it again
 │   ├── playlist_refresh.py the rotation's playlist: found by contents, refilled, restarted
 │   ├── multipliers.py    persistent preferences and cached cycle quota snapshots
+│   ├── favorites.py      favorite marks and Steam's cached list, one SQLite file for both processes
 │   ├── file_copy.py      shared verified file-copy helpers
 │   ├── reserve.py        current subscription checks, reserve identity lookup and copying
 │   ├── steam_api.py      the Steam Web API
-│   ├── steam_ugc.py      Steamworks, for subscribing
+│   ├── steam_ugc.py      Steamworks, for subscribing and favorites
 │   ├── library.py        what is subscribed now, and what was owned once
 │   ├── library_index.py  every folder of the reserve and myprojects described: library_meta.json
 │   ├── authors_store.py  the authors database: SQLite, snapshots, the journal
@@ -628,6 +630,7 @@ release job to download them. Published release assets are retained separately.
 | `test_folder_actions.py` | Delete: the Recycle Bin, or erased when set to permanently (read-only files too), a Workshop item unsubscribed first and nothing deleted when Steam will not; the question and the toasts; the Tracker's and the Rotator's rows (Delete on a worker, refused while a rotation runs, a click opening the folder once); `#` undoing a sort; square thumbs filled; a GIF preview playing on screen only; the window opening on its LoadingCover with no other window shown |
 | `test_startup.py` | a plain start of the window and of the tray with `gui_guard` on before `app.settings` is imported and Steam made up on a guarded folder that answers late: no GUI-thread call on its disk, the fields empty meanwhile, then filled in (a chosen one left alone), the Rotator's defaults saved then, the Tracker's config.json found |
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
+| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, a click during a read, another process's change, a failed read, and stopping in the middle |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
 | `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture |

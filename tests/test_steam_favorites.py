@@ -165,6 +165,14 @@ class Writing(unittest.TestCase):
             self.set(Lib(answers=False), wait=0.2)
         self.assertNotIsInstance(caught.exception, FavoriteRefused)
 
+    def test_stopping_does_not_wait_for_an_answer(self):
+        with Fake(Lib(answers=False)) as ugc:
+            ugc._cancelled = lambda: True
+            with self.assertRaises(InterruptedError):
+                ugc.set_favorite("1001", True)
+            with self.assertRaises(InterruptedError):
+                ugc.favorites_page(1)
+
     def test_missing_accessor(self):
         lib = Lib()
         del lib.SteamAPI_SteamUtils_v010

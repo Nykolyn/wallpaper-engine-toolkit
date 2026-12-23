@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 from .base import Page
 
@@ -42,6 +42,7 @@ def on_steam_found(parent: QObject, handler: Callable[[], None]) -> QObject:
 
 def build_pages(window) -> list[Page]:
     from ..engines.rotator.config import Config
+    from ..favorites_service import FavoritesService
     from ..services.snapshot import RESERVE, ROTATION
     from ..engines.multipliers import MultiplierStore
     from .cleaner import CleanerPage
@@ -63,6 +64,8 @@ def build_pages(window) -> list[Page]:
     # Tracker reads where myprojects is from it, for Mark [protected].
     config = Config.load()
     multipliers = MultiplierStore()
+    window.favorites = FavoritesService(window)
+    QCoreApplication.instance().aboutToQuit.connect(window.favorites.stop)
     cleaner = CleanerPage(settings, services, config)
     rotator_page = RotatorPage(config, services, multipliers=multipliers)
     creator_page = CreatorPage(settings, services, config, on_rebuild=rotator_page.rebuild_playlist)
