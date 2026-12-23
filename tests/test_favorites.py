@@ -94,6 +94,33 @@ def test_gone_wins_over_list():
     assert s.snapshot().gone == {"123": False} and s.snapshot().value(WORKSHOP) is False
 
 
+def test_older_read_does_not_replace_a_newer_one():
+    s = store("older")
+    older = time.time()
+    time.sleep(0.05)
+    newer = time.time()
+    s.replace_steam(["new"], newer)
+    s.set_steam("click", True)
+    before = s.snapshot()
+    s.replace_steam(["old"], older)
+    conn = sqlite3.connect(s.path)
+    clicks = conn.execute("SELECT id FROM clicks").fetchall()
+    conn.close()
+    assert s.snapshot() == before and before.steam == {"new", "click"} and clicks == [("click",)]
+    s.replace_steam(["future"], time.time() + 1000)     # the clock was set back since
+    s.replace_steam(["now"], time.time())
+    assert "now" in s.snapshot().steam and "future" not in s.snapshot().steam
+
+
+def test_accepted_click_ends_gone():
+    s = store("back")
+    s.set_gone("123", True)
+    s.set_steam("123", False)
+    assert s.snapshot().gone == {} and s.snapshot().value(WORKSHOP) is not True
+    s.replace_steam([], time.time())
+    assert s.snapshot().value(WORKSHOP) is False
+
+
 def test_unreadable_file_is_kept():
     garbage, newer = store("garbage"), store("newer")
     garbage.path.parent.mkdir()
@@ -106,6 +133,8 @@ def test_unreadable_file_is_kept():
         before = s.path.read_bytes()
         seen = s.snapshot()
         assert seen.problem and seen.steam is None and not seen.local
+        assert seen.value(COPY) is None and seen.value(WORKSHOP) is None
+        assert seen.is_local("a") is False
         for write in (lambda: s.set_local("b", True), lambda: s.set_steam("1", True),
                       lambda: s.set_gone("1", True), lambda: s.replace_steam(["1"], 0),
                       lambda: s.carry(True, COPY), lambda: s.import_copies(["b"]),
@@ -120,11 +149,20 @@ def test_unreadable_file_is_kept():
 
 def test_two_processes_keep_both():
     s = store("two")
-    code = ("import sys; from app.engines.favorites import FavoritesStore\n"
-            "s = FavoritesStore(sys.argv[1])\n"
-            "for i in range(50): s.set_local(sys.argv[2] + str(i), True)")
-    runs = [subprocess.Popen([sys.executable, "-c", code, str(s.path), tag], cwd=ROOT)
+    go = TMP / "go"
+    code = ("import sys, time; from pathlib import Path\n"
+            "from app.engines.favorites import FavoritesStore\n"
+            "s, go, tag = FavoritesStore(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]\n"
+            "Path(str(go) + tag).touch()\n"
+            "while not go.exists(): time.sleep(0.001)\n"
+            "for i in range(50): s.set_local(tag + str(i), True)")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(s.path), str(go), tag], cwd=ROOT)
             for tag in ("window", "tray")]
+    deadline = time.time() + 60
+    while not all(Path(str(go) + tag).exists() for tag in ("window", "tray")):
+        assert time.time() < deadline
+        time.sleep(0.01)
+    go.touch()
     assert [run.wait(60) for run in runs] == [0, 0]
     assert len(s.snapshot().local) == 100
 

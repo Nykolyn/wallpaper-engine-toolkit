@@ -41,6 +41,8 @@ class Favorites:
     problem: str = ""
 
     def value(self, folder: str | os.PathLike) -> bool | None:
+        if self.problem:
+            return None                          # "not known" must not pass for "not a favorite"
         item = workshop_id(folder)
         if not item:
             return self.is_local(Path(folder).name)
@@ -116,6 +118,7 @@ class FavoritesStore:
     def set_steam(self, item_id: str, on: bool) -> None:
         with self._transaction() as conn:
             _mark(conn, "steam", item_id, on)
+            conn.execute("DELETE FROM gone WHERE id = ?", (item_id,))  # Steam has it again
             conn.execute("INSERT OR REPLACE INTO clicks VALUES (?, ?, ?)",
                          (item_id, on, time.time()))
 
@@ -126,6 +129,10 @@ class FavoritesStore:
     def replace_steam(self, ids: Iterable[str], started: float) -> None:
         """A whole read of Steam's list, begun at ``started``: clicks made since then win."""
         with self._transaction() as conn:
+            read_at = _meta(conn, "read_at")
+            # a newer read is already stored; one dated in the future means the clock was set back
+            if read_at is not None and started < float(read_at) <= time.time():
+                return
             conn.execute("DELETE FROM clicks WHERE at < ?", (started,))
             conn.execute("DELETE FROM steam")
             conn.executemany("INSERT OR IGNORE INTO steam VALUES (?)", ((i,) for i in ids))
