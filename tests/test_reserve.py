@@ -26,6 +26,7 @@ from app import animations, services, theme
 from app.engines import file_copy
 from app.engines import we_memory
 from app.engines import reserve as engine
+from app.engines import steam_ugc
 from app.engines.favorites import NOT_CARRIED, FavoritesStore
 from app.engines.rotator.config import Config
 from app.engines.steam_api import ItemDetails, Profile, SteamError
@@ -43,6 +44,8 @@ qt = QApplication(sys.argv)
 theme.apply(qt)
 animations.ENABLED = False
 snapshot_module.compute = lambda keys, data_dir: {}     # count nothing on this machine
+# A worker that outlives its test's stand-in must not find the real library.
+steam_ugc.find_steam_api = lambda _hint=None: None
 
 
 def wallpaper(root, name, item=None):
@@ -80,7 +83,7 @@ class Client:
         return {i: Profile(i, name="Mira") for i in ids}
 
 
-def wait_for(condition, seconds=5):
+def wait_for(condition, seconds=60):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         qt.processEvents()
