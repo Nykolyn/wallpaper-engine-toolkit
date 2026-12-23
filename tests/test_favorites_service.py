@@ -27,6 +27,7 @@ from PySide6.QtCore import QCoreApplication                              # noqa:
 
 from app.engines import steam_ugc                                        # noqa: E402
 from app.engines.favorites import FavoritesStore                         # noqa: E402
+from app.engines.library_index import FolderInfo                         # noqa: E402
 from app.engines.steam_ugc import PAGE_SIZE, FavoriteRefused, UgcError   # noqa: E402
 
 qt = QCoreApplication([])
@@ -536,6 +537,52 @@ def test_stop_saves_what_was_clicked():
         c.service.stop()
         seen = c.store.snapshot()
         assert seen.value(ONE) is True and seen.is_local("a") and c.steam.favorites == {"1"}
+
+
+def test_copies_are_marked_once():
+    with Case("copies", listed=("1", "2", "3")) as c:
+        marked: list = []
+        c.service.copies_marked.connect(marked.append)
+        roots = [{n: FolderInfo(n) for n in ("1", "[protected] 2", "a")},
+                 {"2": FolderInfo("2"), "b": FolderInfo("b", workshop_id="3")}]
+        assert c.service.copies_pending
+        c.service.import_copies(roots)
+        c.service.import_copies(roots)          # asked twice before the first is done
+        wait_for(lambda: marked)
+        assert marked == [3], "1, 2 and b; 2 is one mark in both folders"
+        assert not c.service.copies_pending and c.service.value("X:/reserve/b") is True
+        c.service.toggle("X:/reserve/b")
+        c.service.import_copies(roots)
+        wait_for(lambda: not c.store.snapshot().is_local("b"))
+        c.service.stop()
+        qt.processEvents()
+        assert marked == [3] and not c.store.snapshot().is_local("b")
+
+
+def test_no_copies_is_done_too():
+    with Case("nocopies", listed=("1",)) as c:
+        marked: list = []
+        c.service.copies_marked.connect(marked.append)
+        c.service.import_copies([{"a": FolderInfo("a")}])
+        wait_for(lambda: not c.service.copies_pending)
+        assert marked == [] and c.store.imported()
+
+
+def test_copies_wait_for_a_whole_read():
+    steam = Steam(("1",))
+    steam.down = "Steam is not running"
+    with Case("unread", steam=steam, known=False) as c:
+        assert not c.service.copies_pending
+        c.service.refresh(force=True)
+        wait_for(lambda: ("read failed", "Steam is not running") in c.said)
+        assert not c.service.copies_pending
+        c.service.import_copies([{"1": FolderInfo("1")}])
+        c.service.toggle("X:/reserve/z")        # served after it
+        wait_for(lambda: c.store.snapshot().is_local("z"))
+        assert not c.store.imported() and not c.store.snapshot().is_local("1")
+        steam.down = ""
+        c.service.refresh(force=True)
+        wait_for(lambda: c.service.copies_pending)
 
 
 if __name__ == "__main__":

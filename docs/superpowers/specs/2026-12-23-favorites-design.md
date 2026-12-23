@@ -197,4 +197,4 @@ the counts; `history.json` keeps its shape.
 - Writing to Steam has not been tried. The first step of the build tries one
   item and puts it back, with the owner's OK.
 - "Copies made before this feature" get their hearts from Steam once; the owner
-  has not asked for that.
+  said yes.

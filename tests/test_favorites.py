@@ -17,7 +17,8 @@ os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 (TMP / "data").mkdir()
 
 from app.engines.favorites import (                                       # noqa: E402
-    NOT_CARRIED, OLD_MARK, CarriedMarks, FavoritesStore)
+    NOT_CARRIED, OLD_MARK, CarriedMarks, FavoritesStore, copies_of_favorites)
+from app.engines.library_index import FolderInfo                          # noqa: E402
 
 WORKSHOP = "X:/steam/steamapps/workshop/content/431960/123"
 COPY = "X:/reserve/123"
@@ -225,11 +226,22 @@ def test_two_processes_keep_both():
 
 def test_import_once():
     s = store("import")
-    s.import_copies(iter(["A", "b"]))
-    assert s.imported() and s.snapshot().local == {"a", "b"}
+    assert not s.snapshot().imported
+    assert s.import_copies(iter(["A", "b"])) is True
+    assert s.imported() and s.snapshot().imported and s.snapshot().local == {"a", "b"}
     s.set_local("a", False)
-    s.import_copies(["a", "c"])
+    assert s.import_copies(["a", "c"]) is False
     assert s.snapshot().local == {"b"}
+
+
+def test_copies_of_favorites():
+    folders = {name: FolderInfo(name, workshop_id=item) for name, item in (
+        ("101", ""), ("[Protected] 102", ""), ("renamed", "103"), ("104", "999"),
+        ("other", "999"), ("plain", ""), ("[protected]", ""))}
+    found = copies_of_favorites(frozenset(("101", "102", "103", "104", "105")), folders)
+    # by name, [protected] or not; by project.json; a name counts beside another item's id
+    assert sorted(found) == ["101", "104", "[Protected] 102", "renamed"]
+    assert copies_of_favorites(frozenset(), folders) == []
 
 
 for name, test in list(globals().items()):

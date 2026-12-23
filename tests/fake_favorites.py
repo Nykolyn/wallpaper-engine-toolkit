@@ -17,6 +17,7 @@ class FakeFavorites(QObject):
     refused = Signal(str, str)
     read_failed = Signal(str)
     read_done = Signal()
+    copies_marked = Signal(int)
 
     def __init__(self, parent=None, *, on=()):
         super().__init__(parent)
@@ -26,6 +27,7 @@ class FakeFavorites(QObject):
         self.problem = ""
         self.failed: set = set()
         self.gone: set[str] = set()     # ids Steam no longer has
+        self.copies_pending = False     # True: the old copies have no hearts yet
         self.reads_ended = 0
         self.reads_asked = 0
         self.calls: list[tuple] = []
@@ -87,6 +89,9 @@ class FakeFavorites(QObject):
             self.read_failed.emit(reason)
         else:
             self.read_done.emit()
+
+    def import_copies(self, folders):
+        self.calls.append(("import", [sorted(f) for f in folders]))
 
     def poll(self):
         self.calls.append(("poll",))

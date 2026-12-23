@@ -1889,6 +1889,7 @@ class RotatorPage(Page):
         self._fixture_left: str | None = None
         self._library: LibraryIndexWorker | None = None
         self._library_roots: tuple[str, str] = ("", "")
+        self._walked: tuple[str, str] | None = None     # the roots last walked whole
         self.scan_worker: ReserveScanWorker | None = None
         self.cleanup_worker: CleanupWorker | None = None
         self._question: ConfirmDialog | None = None     # "Start run N?" while it is open
@@ -1919,6 +1920,9 @@ class RotatorPage(Page):
         self._filter_timer = self._timer(FACTS_DELAY_MS // 2, self._refilter)
         self.favorites.settled.connect(self._favorites_settled)
         self.favorites.button.toggled.connect(self._refilter)
+        if favorites is not None:
+            favorites.changed.connect(self._mark_copies)
+            favorites.copies_marked.connect(self._copies_marked)
 
         if services is not None:
             services.jobs.changed.connect(self._jobs_changed)
@@ -2262,6 +2266,7 @@ class RotatorPage(Page):
         worker.loaded.connect(self._library_loaded)
         worker.listed.connect(self._library_listed)
         worker.refreshed.connect(self._library_refreshed)
+        worker.walked.connect(self._library_walked)
         worker.sized.connect(self._library_sized)
         worker.authors.connect(self._library_authors)
         worker.start()
@@ -2270,7 +2275,7 @@ class RotatorPage(Page):
         worker, self._library = self._library, None
         if worker is not None:
             for signal in (worker.loaded, worker.listed, worker.refreshed, worker.sized,
-                           worker.authors):
+                           worker.authors, worker.walked):
                 try:
                     signal.disconnect()
                 except (RuntimeError, TypeError):
@@ -2301,6 +2306,28 @@ class RotatorPage(Page):
         for model in self._models_of(root):
             model.infos = dict(folders)
         self._repaint_timer.start()
+
+    def _library_walked(self, report) -> None:
+        if report.complete and not report.missing:
+            self._walked = self._library_roots
+            self._mark_copies()
+
+    def _mark_copies(self) -> None:
+        """Once, the hearts of the copies made before there were any: when Steam's
+        list is whole, both folders are read, and nothing is moving them."""
+        service = self.favorites.service
+        source, destination = self.config.source, self.config.destination
+        if (self._fixture is not None or service is None or not service.copies_pending
+                or self._walked != (source, destination) or not folder_is_set(source)
+                or self.state == "running"
+                or (self._services is not None
+                    and any(self._services.jobs.is_running(k) for k in ("cleaner", "reserve")))):
+            return
+        service.import_copies([self._index.folders(root) for root in (source, destination)
+                               if folder_is_set(root)])
+
+    def _copies_marked(self, _count: int) -> None:
+        self._facts_timer.start()       # the split counts favorites with quota
 
     def _library_sized(self, root: str, sizes: dict) -> None:
         for model in self._models_of(root):
@@ -3157,6 +3184,7 @@ class RotatorPage(Page):
         self.check_button.setEnabled(not self._busy())
         if self.state == "idle":
             self._render_idle()
+        self._mark_copies()
 
     def _snapshot_refreshed(self, keys) -> None:
         if LAST_RUN in keys:
@@ -3190,6 +3218,7 @@ class RotatorPage(Page):
         if done:
             self.show_view("history")
         self._render()
+        self._mark_copies()
 
     def _render(self) -> None:
         if self.state == "idle":

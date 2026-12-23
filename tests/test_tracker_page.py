@@ -1621,6 +1621,11 @@ check("with the mark not known any more, it claims nothing and offers nothing",
 service.unread = False
 window.toasts.clear()
 window.show_page("overview", animate=False)
+service.copies_marked.emit(4997)
+check("the old copies' new hearts are said, on whatever page is open",
+      [t.text() for t in toasts()]
+      == [f"4{fmt.NBSP}997 copies of your Steam favorites are marked"])
+window.toasts.clear()
 service.refuse(str(SUBSCRIBED), "Steam is not running")
 check("with neither page on screen it is still said, once, with the title",
       len(toasts()) == 1 and "“Paper Cranes”" in toasts()[0].text())

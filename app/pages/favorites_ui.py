@@ -328,6 +328,7 @@ class FavoritesWatch(QObject):
         service.refused.connect(self._refused)
         service.read_failed.connect(self._read_failed)
         service.read_done.connect(self._read_done)
+        service.copies_marked.connect(self._copies_marked)
         for page in pages:
             page.favorites.asked.connect(self._refresh_asked)
         for widget in (window, *pages):
@@ -372,6 +373,11 @@ class FavoritesWatch(QObject):
     def _again(self, folder: str, on: bool) -> None:
         if self._service.value(folder) == on:       # else it was changed since, from its heart
             self._service.toggle(folder)
+
+    def _copies_marked(self, count: int) -> None:
+        are = "is" if count == 1 else "are"
+        self._window.toasts.show_toast(
+            f"{fmt.counted(count, 'copy', 'copies')} of your Steam favorites {are} marked", "ok")
 
     def _refresh_asked(self) -> None:
         self._asked = True

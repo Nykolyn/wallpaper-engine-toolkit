@@ -153,6 +153,11 @@ so their favorites are the Toolkit's own (`data/favorites.sqlite`), apart from
 the ones in Steam: Steam is not asked and need not be running. The
 [Tracker](tracker.md#favorites) shows the same hearts.
 
+Copies made before there were hearts get theirs once, when Steam's list has been
+read whole and the folders have been walked: a copy whose name, or the id in its
+`project.json`, is in that list becomes a favorite, and a message says how many.
+A heart removed after that does not come back.
+
 - **Favorites** beside the filter leaves the favorites of the view, together with
   the filter's words, and says how many there are, as the table's footer then
   does (*4 favorites*, or *2 of 7 folders* with words in the filter). It is off

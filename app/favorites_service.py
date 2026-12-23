@@ -16,7 +16,8 @@ from typing import Callable, Iterable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .engines.favorites import Favorites, FavoritesStore, mark_key
+from .engines.favorites import Favorites, FavoritesStore, copies_of_favorites, mark_key
+from .engines.multipliers import identity
 from .engines.steam_ugc import FavoriteRefused, SteamUgc, read_favorites
 
 
@@ -35,10 +36,12 @@ class FavoritesService(QObject):
     refused = Signal(str, str)          # the folder clicked, why
     read_failed = Signal(str)           # why Steam's list was not read
     read_done = Signal()                # it was read whole
+    copies_marked = Signal(int)         # so many old copies of Steam's favorites got a heart
 
     # From the worker: the file as last read, the click it settles, what went wrong,
     # which read of Steam's list has ended (0: none).
     _arrived = Signal(object, object, str, int)
+    _marked = Signal(int)
 
     LINGER = 1.5            # seconds the Steam connection outlives a click
     REFUSED_MS = 5000
@@ -67,6 +70,7 @@ class FavoritesService(QObject):
         self._reading = False
         self._read_number = 0                                   # of the last read begun
         self._stop_at: float | None = None
+        self._copies: list[dict] | None = None                  # folders to look for copies in
 
         # The worker's.
         self._latest: Favorites | None = None
@@ -79,6 +83,7 @@ class FavoritesService(QObject):
         self._failed_at: float | None = None
 
         self._arrived.connect(self._receive)
+        self._marked.connect(self.copies_marked)
         self._thread = threading.Thread(target=self._work, daemon=True, name="favorites")
         self._thread.start()
 
@@ -93,6 +98,18 @@ class FavoritesService(QObject):
     def loaded(self) -> bool:
         """Whether the file has been looked at yet: every mark is unknown before."""
         return self._seen is not None
+
+    @property
+    def copies_pending(self) -> bool:
+        """Whether Steam's list is whole and the copies made before have no hearts yet."""
+        seen = self._seen
+        return seen is not None and not seen.problem and seen.steam is not None and not seen.imported
+
+    def import_copies(self, folders: Iterable[dict]) -> None:
+        """Give those copies their hearts, once; `folders` is each root's part of the index."""
+        with self._wake:
+            self._copies = list(folders)
+            self._wake.notify()
 
     def value(self, folder: str) -> bool | None:
         if self._seen is None:
@@ -207,9 +224,13 @@ class FavoritesService(QObject):
                     if self._stopped() and not self._clicks:
                         return
                     force, self._read_asked = self._read_asked, None
-                    if force is None and not (self._clicks or self._look_asked):
+                    if force is None and not (self._clicks or self._look_asked
+                                              or self._copies is not None):
                         idle = not self._wake.wait(
                             None if self._ugc is None else max(0.0, self._close_at - time.monotonic()))
+                    copies, self._copies = self._copies, None
+                if copies is not None:
+                    self._import(copies)
                 if force is not None:
                     self._read(force)
                 elif idle:
@@ -315,6 +336,23 @@ class FavoritesService(QObject):
             self._reading = False
         self._look()
         self._tell(reason=reason, read=self._read_number)
+
+    def _import(self, roots: list[dict]) -> None:
+        if self._look():
+            self._tell()
+        seen = self._latest
+        if seen.problem or seen.steam is None or seen.imported:
+            return
+        names = {identity(name) for folders in roots
+                 for name in copies_of_favorites(seen.steam, folders)}
+        try:
+            done = self._store.import_copies(names)
+        except OSError:
+            return                      # still pending, so it is asked for again
+        if self._look():
+            self._tell()
+        if done and names and not self._stopped():
+            self._marked.emit(len(names))
 
     def _serve_between(self) -> int:
         before = self._accepted

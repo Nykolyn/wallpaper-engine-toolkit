@@ -13,11 +13,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from ..settings import app_data_dir
 from .multipliers import identity
 from .wallpaper_delete import workshop_id
+
+if TYPE_CHECKING:                               # the index brings Qt, which this does without
+    from .library_index import FolderInfo
 
 DB_NAME = "favorites.sqlite"
 SCHEMA_VERSION = 1
@@ -49,6 +52,7 @@ class Favorites:
     gone: dict[str, bool] = field(default_factory=dict)  # items Steam no longer has
     read_at: float | None = None
     problem: str = ""
+    imported: bool = False      # the copies made before there were marks have theirs
 
     def value(self, folder: str | os.PathLike) -> bool | None:
         return self.at(mark_key(folder))
@@ -65,6 +69,18 @@ class Favorites:
 
     def is_local(self, name: str) -> bool:
         return identity(name) in self.local
+
+
+def copies_of_favorites(steam: frozenset[str], folders: dict[str, FolderInfo]) -> list[str]:
+    """The names in `folders` that are, or whose project.json names, an item in `steam`."""
+    found = []
+    for name, info in folders.items():
+        try:
+            if identity(name) in steam or info.workshop_id in steam:
+                found.append(name)
+        except ValueError:
+            pass                                # no wallpaper's folder
+    return found
 
 
 class Kept(str):
@@ -119,7 +135,8 @@ class FavoritesStore:
                     steam=None if read_at is None else
                     frozenset(r[0] for r in conn.execute("SELECT id FROM steam")),
                     gone={i: bool(on) for i, on in conn.execute("SELECT id, favorite FROM gone")},
-                    read_at=None if read_at is None else float(read_at))
+                    read_at=None if read_at is None else float(read_at),
+                    imported=_meta(conn, "imported") is not None)
         except (OSError, ValueError) as err:
             return Favorites(problem=str(err))
 
@@ -178,13 +195,15 @@ class FavoritesStore:
         with self._transaction("BEGIN") as conn:
             return _meta(conn, "imported") is not None
 
-    def import_copies(self, names: Iterable[str]) -> None:
-        """Once only, so a heart removed later does not return."""
+    def import_copies(self, names: Iterable[str]) -> bool:
+        """Once only, so a heart removed later does not return; False: it was done before."""
         keys = [(identity(name),) for name in names]
         with self._transaction() as conn:
-            if _meta(conn, "imported") is None:
-                conn.executemany("INSERT OR IGNORE INTO local VALUES (?)", keys)
-                conn.execute("INSERT INTO meta VALUES ('imported', '1')")
+            if _meta(conn, "imported") is not None:
+                return False
+            conn.executemany("INSERT OR IGNORE INTO local VALUES (?)", keys)
+            conn.execute("INSERT INTO meta VALUES ('imported', '1')")
+        return True
 
 
 class CarriedMarks:

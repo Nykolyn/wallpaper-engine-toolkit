@@ -1055,6 +1055,75 @@ check("marks that cannot be read are unknown, take no click and are not counted"
 page_module.open_in_explorer = real_open
 fav_host.close()
 
+# ==== the copies that are already there ==========================================================
+
+print("-- the old copies --")
+OLD = TMP / "old copies"
+for folder in ("reserve/101", "myprojects/102", "lonely/103"):
+    (OLD / folder).mkdir(parents=True)
+
+
+def old_page(service, source="reserve", destination="myprojects"):
+    return RotatorPage(Config(source=str(OLD / source), destination=destination and str(OLD / destination),
+                              duplicates=""), svc, favorites=service,
+                       index=LibraryIndex(TMP / "old copies.json"))
+
+
+def imports(service) -> list:
+    return [call[1] for call in service.calls if call[0] == "import"]
+
+
+def walk(page) -> None:
+    page._start_library()
+    wait_for(lambda: page._library is not None and page._walked == page._library_roots, 5000)
+
+
+waiting = FakeFavorites()
+waiting.copies_pending = True
+old = old_page(waiting)
+old._index.load()
+waiting.changed.emit()
+check("nothing is marked before the folders have been read", imports(waiting) == [])
+walk(old)
+check("once they are, the reserve's and myprojects' folders are handed over",
+      imports(waiting) == [[["101"], ["102"]]])
+old._set_state("running")
+waiting.changed.emit()
+check("not while a rotation runs", len(imports(waiting)) == 1)
+old._set_state("idle")
+check("but once it has ended", len(imports(waiting)) == 2)
+asked: list = []
+old._facts_timer.timeout.connect(lambda: asked.append(1))
+waiting.copies_marked.emit(2)
+check("the next run's facts are asked for again once they are marked",
+      wait_for(lambda: asked, 3000))
+old._stop_library(wait=True)
+
+late = FakeFavorites()                      # Steam's list arrives after the walk
+page_late = old_page(late)
+walk(page_late)
+late.changed.emit()
+before_list = imports(late)
+late.copies_pending = True
+late.changed.emit()
+check("Steam's list arriving last starts it", before_list == [] and len(imports(late)) == 1)
+page_late._stop_library(wait=True)
+
+only = FakeFavorites()
+only.copies_pending = True
+page_only = old_page(only, "lonely", "")
+walk(page_only)
+check("myprojects is left out when it is not set", imports(only) == [[["103"]]])
+page_only._stop_library(wait=True)
+
+gone = FakeFavorites()
+gone.copies_pending = True
+page_gone = old_page(gone, "reserve", "unplugged")
+page_gone._start_library()
+wait_for(lambda: imports(gone), 1000)
+check("a set folder that is not there holds it back", imports(gone) == [])
+page_gone._stop_library(wait=True)
+
 # ==== the shares of a batch ====================================================================
 
 print("-- the shares --")
