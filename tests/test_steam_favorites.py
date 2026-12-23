@@ -74,6 +74,7 @@ class Lib:
 class Fake(SteamUgc):
     def __init__(self, lib):
         super().__init__(dll="missing.dll")
+        self.path = Path("missing.dll")     # named in refusals; found only where Wallpaper Engine is
         self.lib = lib
 
     def _connect(self):
