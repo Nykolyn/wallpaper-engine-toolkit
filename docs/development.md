@@ -33,6 +33,7 @@ app/
 │   ├── reserve.py        subscribed wallpapers missing from reserve, background copies and progress
 ├── theme.py              the design tokens: colour, type, space, radius, shadows, the stylesheet
 ├── animations.py         motion tokens, the easing curve, reduced motion, the shared loops
+├── dither.py             faint gradients without bands, for the kit and the widget
 ├── data_location.py      where the data folder is, and moving it out of the program folder
 ├── settings.py           data/suite.json
 ├── secrets.py            data/secrets.json, DPAPI-encrypted
@@ -40,6 +41,8 @@ app/
 ├── tray_icon.py          the tray's icon: the mark filling to the next change, four states, per size
 ├── tray_menu.py          the tray's menu: a QMenu that paints itself
 ├── tray_words.py         the tray's tooltip, menu hints and balloon copy; three small readers
+├── desktop_widget.py     the desktop widget: its window, its rows and what they say
+├── widget_glass.py       its glass: the prepared pictures, the light between them, the heart
 ├── tracker_feed.py       one tracker, looked at on a worker when Wallpaper Engine writes
 ├── favorites_service.py  favorite marks, one service per process: clicks and Steam's list on a worker
 ├── autostart.py          the logon task, and the rename migration
@@ -676,6 +679,7 @@ release job to download them. Published release assets are retained separately.
 | `test_keyboard.py` | every page in every made-up state: Tab down the sidebar, the header, the page in reading order and the status line, never stuck in a table; Ctrl+number and Ctrl+F; focus rings for the keyboard only; a name on every IconButton, chip, nav item and list; no text under 10 px or dimmer than `text.lo`; spinners at rest with motion off; nothing on the wallpaper disk from the GUI thread (`gui_guard.py`, on from the first import) |
 | `test_kit_data.py` | the formats; a PathField checked on a worker; a per-clip TagSelect's three states; MonitorView to card; TableModel groups, sorting and zebra; 33 000 rows built under 100 ms and only visible rows painted; a ButtonsCell's slots, clicks, marks, tool tips and double-click; local previews cached by path and time; no file-system call on the GUI thread |
 | `test_kit_marks.py` | the favorite's mark: a shape for each state with colour taken away; its click, never the row's, and Ctrl+D; what a screen reader hears; the light on selected, dimmed and hovered rows; adding and removing over that cell alone, on a timer that stops, and none with motion off; sorting by it; the same on a grid's cards |
+| `test_widget_living.py` | the desktop widget's glass: the light's seam, its clock driven by hand, easing to rest and on; the timer for a playing wallpaper with a known timer only, never hidden or with motion off; a tick that draws no text and no shape; transparent outside the lenses; words at 4.5:1 and the heart at 3:1 at 24 places of the light on four desktops; the changes |
 | `test_animations.py` | motion, by sampling real widgets over real time; the curve, the loops, reduced motion |
 | `test_steam_api.py` | the Web API client and its cache |
 | `test_authors_store.py` | the authors database: transactions, snapshots, pruning, the second folder, restoring, damaged files |
@@ -885,6 +889,8 @@ Three durations and one curve carry the whole app:
 | `FLASH` | 880 | a count that changed by itself, fading back (four `SLOW` beats) |
 | `TOAST_IN` / `TOAST_OUT` | 180 / 120 | a toast rising in, and fading out (`anim.toastIn`) |
 | `MARK_ADD` / `MARK_REMOVE` / `MARK_REFUSED` | 340 / 160 / 320 | a favorite's light spreading from its heart, letting go, and the heart shaking when Steam refused |
+| `GLASS_ADD` / `GLASS_REMOVE` / `GLASS_REFUSED` / `GLASS_QUIET` | 380 / 190 / 380 / 400 | the same on the desktop widget's glass, and its cross-fade when the wallpaper changes |
+| `TIDE_LOOP` / `TIDE_TICK` / `TIDE_EASE` | 14 000 / 83 / 3 000 | one loop of the light in that glass, the time between its ticks, and its way to rest and back |
 
 `ease()` is the design's `cubic-bezier(.2,.7,.3,1)`, for everything except
 spinners.
@@ -919,6 +925,18 @@ spinners.
   the bar alone. An edge that is held stays under the pointer, past what there is
   to be had too, and eases back when it is let go. The first split and a hidden
   bar's are there at once.
+
+- **The desktop widget's light travels all day** while the wallpaper plays and its
+  timer is known (`widget_glass.py`). It is the one animation that runs Python per
+  frame, on these terms: a tick each `TIDE_TICK`, on one timer per widget that stops
+  when no row moves or the widget is hidden, and nothing drawn but prepared pictures,
+  over the lenses (or a favorite's row) alone: the smoke, the light (`tide`, one
+  tiled or turned picture) under the lenses' clip, the fills and rims, the words.
+  `Living` is the clock; it takes milliseconds, and never more than 250 of them at
+  once, so a computer that slept does not make the light jump. A change of favorite
+  or wallpaper plays on the same timer, at a frame each 16 ms while it lasts. At
+  150 % a tick costs 0.2–0.3 ms in Compact and 0.25–0.85 ms in Expanded with two
+  monitors, offscreen.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).

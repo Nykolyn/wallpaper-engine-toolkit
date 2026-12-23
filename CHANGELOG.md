@@ -17,6 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Cleaner and To reserve have the hearts too. Copies you made earlier of your
   Steam favorites get their heart once, when Steam's list has been read and the
   Rotator has read your folders.
+- **The desktop widget is lit, and its light moves.** A favorite's glass runs from
+  coral through rose to plum with a full heart, any other wallpaper's from teal-blue
+  through indigo to lilac with a hollow one, in both designs and in Expanded. While
+  the wallpaper plays, soft bands of these colours travel slowly the way progress
+  does; paused, finished or without a timer the light comes to rest and dims. With
+  Windows' animations off it stands still.
 - **A wallpaper keeps its favorite when it moves to the reserve.** The copy To
   reserve makes, and the wallpaper Cleaner's **Move to reserve** moves, is a
   favorite if the Workshop one was. Steam's favorites are not changed. One whose

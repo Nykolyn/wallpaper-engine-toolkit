@@ -64,11 +64,38 @@ TOKENS: dict[str, str] = {
     "surface.console": "rgba(6,8,12,.72)",
     "surface.overlay": "rgba(18,22,30,.94)",    # dialog, toast
     "widget.glass": "rgba(24,30,40,.87)",       # desktop glass, readable over bright wallpapers
-    "widget.lens": "rgba(56,60,66,.72)",        # compact lenses: lighter neutral smoke, as in the mock-ups
+    "widget.panelEdge": "rgba(255,255,255,.30)",
+    "widget.lens": "rgba(28,31,38,.87)",        # the smoke of a lens, and of a favorite's
+    "widget.lit": "rgba(68,19,41,.94)",
     "widget.outer": "#C3D2ED",
     "widget.inner": "#C5A6E8",
-    "widget.edge": "rgba(255,255,255,.32)",
     "widget.track": "rgba(255,255,255,.10)",
+    "widget.gloss": "rgba(255,255,255,.10)",    # the highlight along the front lens
+    "widget.rest": "rgba(8,6,16,.09)",          # what a fill has not reached: its edge holds on any hue
+    "widget.edge": "rgba(255,255,255,.34)",     # the rim: a hairline, on a favorite's band of rose
+    "widget.edge.lit": "rgba(255,224,234,.32)",
+    "widget.edge.unknown": "rgba(221,229,243,.85)",      # and broken while the favorite is not known
+    "widget.row.edge": "rgba(238,140,174,.70)",          # the edge of a favorite's row
+    "widget.row.unknown": "rgba(195,210,237,.34)",
+    "widget.row.note": "#DDC9D5",               # the small print on it
+    "widget.text.edge": "rgba(0,0,0,.40)",      # under every word, 1 px down
+    # The light in the glass: three hues of one luminance, so that what travels is
+    # colour, not brightness. A favorite's, then the others'; `.deep` is what they
+    # sink towards in a row, which is large.
+    "widget.tide.coral": "#9D3436",
+    "widget.tide.rose": "#9D1E59",
+    "widget.tide.plum": "#86267E",
+    "widget.tide.warmDeep": "#341022",
+    "widget.tide.teal": "#175E85",
+    "widget.tide.indigo": "#384AB0",
+    "widget.tide.lilac": "#553E9F",
+    "widget.tide.coolDeep": "#181E2C",
+    # The heart, with a dark edge round it so that it never needs the wallpaper's help.
+    "widget.heart": "#FF86B0",
+    "widget.heart.edge": "#FFE0EA",
+    "widget.heart.key": "rgba(12,10,18,.62)",
+    "widget.heart.ink": "#3A0F22",              # the "!" on a full one
+    "widget.focus.edge": "#0B0D12",             # the dark line under the keyboard's ring
     "surface.popup": "rgba(18,22,30,.97)",      # menu, dropdown, tool tip
     "surface.note": "rgba(255,255,255,.04)",    # a neutral Callout
     "surface.tile": "rgba(255,255,255,.05)",    # an EmptyState's icon tile
@@ -178,6 +205,17 @@ GRADIENTS: dict[str, tuple[tuple[float, str], ...]] = {
     # linear-gradient(180deg, ...), the sidebar
     "nav.gradient": ((0.0, "rgba(255,255,255,.115)"), (0.48, "rgba(255,255,255,.05)"),
                      (1.0, "rgba(255,255,255,.015)")),
+    # linear-gradient(180deg, ...), the light from above on the widget's panel and lenses
+    "widget.panelSheen": ((0.0, "rgba(255,255,255,.12)"), (0.5, "rgba(255,255,255,.02)"),
+                          (1.0, "rgba(255,255,255,0)")),
+    "widget.sheen": ((0.0, "rgba(255,255,255,.08)"), (0.5, "rgba(255,255,255,.02)"),
+                     (1.0, "rgba(255,255,255,0)")),
+    # radial-gradients from the heart: in a favorite's lens, its rim and its row
+    "widget.glow": ((0.0, "rgba(181,58,106,.30)"), (0.38, "rgba(152,50,92,.18)"),
+                    (1.0, "rgba(122,42,76,.08)")),
+    "widget.rim": ((0.0, "#FFC6DA"), (0.5, "#EE8CAE"), (1.0, "#A9587A")),
+    "widget.rowGlow": ((0.0, "rgba(200,66,116,.38)"), (0.45, "rgba(180,62,106,.20)"),
+                       (1.0, "rgba(150,50,90,.08)")),
     # linear-gradient(180deg, ...), the tile behind the app's mark
     "brand.tile": ((0.0, "#34425F"), (1.0, "#151A24")),
 }
@@ -287,7 +325,7 @@ def gradient(name: str, rect: QRectF) -> QLinearGradient:
         half = (abs(rect.width() * dx) + abs(rect.height() * dy)) / 2
         c = rect.center()
         grad = QLinearGradient(c - QPointF(dx, dy) * half, c + QPointF(dx, dy) * half)
-    elif name in ("nav.gradient", "brand.tile"):
+    elif name in ("nav.gradient", "brand.tile", "widget.panelSheen", "widget.sheen"):
         grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
     else:
         raise KeyError(f"no linear gradient {name!r}")

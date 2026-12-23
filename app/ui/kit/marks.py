@@ -25,6 +25,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
 from ... import animations, theme
+from ...dither import NOISE, dithered
 from . import icons
 
 KEY = "favorite"        # what a click on the mark reports
@@ -166,7 +167,7 @@ def wash_pixmap(width: float, height: float, stops: Sequence[tuple[float, float]
             stops = ((0.0, 0.0), (min(rise / max(1, width), 0.4), first[1]), *rest)
         for position, alpha in stops:
             gradient.setColorAt(position, theme.color("favorite.light", alpha * strength))
-        strip = QPixmap.fromImage(_dithered(gradient, found.width(), ground))
+        strip = QPixmap.fromImage(_strip(gradient, found.width(), ground))
         painter = QPainter(found)
         painter.scale(1 / dpr, 1 / dpr)
         painter.drawTiledPixmap(found.rect(), strip)
@@ -174,34 +175,14 @@ def wash_pixmap(width: float, height: float, stops: Sequence[tuple[float, float]
     return found
 
 
-_NOISE = 64             # px: the side of the noise's tile
-_noise: QImage | None = None
-
-
-def _dithered(gradient: QLinearGradient, width: int, ground: str | None) -> QImage:
-    """A gradient across `width` device pixels, _NOISE of them high. A light this
-    faint has some forty steps of alpha in eight bits, and its red, green and blue
-    step in different places: wide bands with a cast of their own. So it is drawn
-    in sixteen bits, its ground with it, noise of less than one step is added, and
-    the high bytes are kept."""
-    global _noise
-    if _noise is None:
-        levels = bytearray()
-        for y in range(_NOISE):
-            for x in range(_NOISE):     # interleaved gradient noise: even, and no pattern
-                level = int(256 * (52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1) % 1))
-                levels += bytes((level, 0)) * 4
-        _noise = QImage(bytes(levels), _NOISE, _NOISE, _NOISE * 8,
-                        QImage.Format_RGBA64_Premultiplied).copy()
-    deep = QImage(width, _NOISE, QImage.Format_RGBA64_Premultiplied)
+def _strip(gradient: QLinearGradient, width: int, ground: str | None) -> QImage:
+    """A gradient across `width` device pixels, dithered, and high enough to tile."""
+    deep = QImage(width, NOISE, QImage.Format_RGBA64_Premultiplied)
     deep.fill(theme.color(ground) if ground else Qt.transparent)
     painter = QPainter(deep)
     painter.fillRect(deep.rect(), QBrush(gradient))
-    painter.setCompositionMode(QPainter.CompositionMode_Plus)
-    painter.fillRect(deep.rect(), QBrush(_noise))
     painter.end()
-    high = bytes(deep.constBits())[1::2]
-    return QImage(high, width, _NOISE, width * 4, QImage.Format_RGBA8888_Premultiplied).copy()
+    return dithered(deep)
 
 
 def card_light(side: int, foot: float, radius: int, dpr: float) -> QPixmap:

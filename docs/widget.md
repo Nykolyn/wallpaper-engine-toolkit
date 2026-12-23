@@ -6,7 +6,7 @@ Toolkit window closed. Hiding widgets leaves the tracker counting. The tray
 also offers **Show widgets / Hide widgets** and **Widget…** to open the controls.
 
 **Compact** is the default view. Its default **Rectangles** design uses two
-overlapping Liquid Glass lenses. The rear shows the percentage of the playlist
+overlapping glass lenses. The rear shows the percentage of the playlist
 viewed and the front the countdown to the next wallpaper. Both fill from left
 to right with a tint as progress elapses, while the countdown decreases.
 
@@ -17,7 +17,7 @@ compact/expanded view are separate choices.
 
 Running, paused, unknown and finished follow the tray's states. `≈` marks an
 estimate; an unavailable timer shows a dash. A paused timer freezes.
-Compact keeps the state text in its tooltip and accessibility description;
+Paused is grey and a finished playlist's Rectangles are green. Compact keeps the state text in its tooltip and accessibility description;
 Expanded also shows the state beside each monitor.
 
 **Expanded** uses compact monitor rows: monitor and playlist names, countdown,
@@ -29,19 +29,38 @@ the session; there are no previews.
 Both designs share the rounded **Glass Panel** in expanded mode, with a status
 dot beside each monitor and more room for the wallpaper title and size.
 
-The glass is painted by the widget itself: translucent smoke, light rims, a
-highlight along the top and a soft shadow, with smooth edges at any display
-scaling. Only the lenses, circle or panel are drawn; everything around them is
-fully transparent and lets clicks through. Windows cannot blur behind a shape
-like two overlapping lenses, so the desktop shows through the glass unblurred;
-the smoke is dense enough to keep the widget readable over bright wallpapers.
+**The glass says whether the wallpaper is a favorite.** A favorite's is lit from
+coral through rose to plum, with a rose rim and a full heart; any other
+wallpaper's runs from teal-blue through indigo to lilac, with a hairline rim and
+a hollow heart. While the favorites are not known yet, the rim and the heart are
+broken lines, so no state depends on its colour. In Expanded a favorite's whole
+row is lit and the heart stands before the wallpaper's name. While Steam saves a
+change the widget says **Saving…**, and **Steam refused** with a "!" on the heart
+when it did not hold: in place of the percentage, of the number left (Rings) or
+of the file's size (Expanded).
+
+**The light moves while the wallpaper plays** and its timer is known: soft bands
+of these colours travel the way progress does, left to right across the
+Rectangles, clockwise around the Rings, and through a favorite's row in Expanded.
+A loop takes 14 seconds, and two monitors are half a loop apart. When the
+wallpaper pauses, the playlist finishes or the timer is lost, the light slows for
+three seconds, stops where it is and dims; it goes on from there. A hidden widget
+moves nothing. A wallpaper that becomes a favorite is lit from its heart outwards,
+one that stops being a favorite cools at once, and the next wallpaper's glass
+fades in. With Windows' **Animation effects** off the light stands still and every
+change is immediate.
+
+The glass is painted by the widget itself: smoke, light, rims and a soft shadow,
+with smooth edges at any display scaling. Only the lenses, circle or panel are
+drawn; everything around them is fully transparent and lets clicks through.
+Windows cannot blur behind a shape like two overlapping lenses, so what little of
+the desktop shows through the glass is not blurred. Words keep a contrast of at
+least 4.5:1 and the heart 3:1 over any wallpaper, at every place of the light.
 The widget does not take desktop screenshots.
 
-The material uses a fixed pearl-blue and lilac palette, with muted paused and
-green completed states. Colours and material transparency are fixed across all
-profiles; old saved colour and opacity values no longer affect rendering.
-Countdowns use bold proportional numerals, and soft text shadows keep labels
-legible on bright wallpapers.
+Colours and material transparency are fixed across all profiles; old saved colour
+and opacity values no longer affect rendering. Countdowns use bold proportional
+numerals, and every word has a dark edge below it.
 
 Choose a **single widget** or **one per monitor**. The single widget follows
 the monitor selected for the tray by default; it can also be bound to a

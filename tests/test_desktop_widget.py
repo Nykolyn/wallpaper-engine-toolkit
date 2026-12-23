@@ -314,6 +314,7 @@ for key in ("default", "Monitor1"):
         painted.append(value)
         draw_text(painter, rect, value, *args, **kwargs)
 
+    cycle.rows[0].forget()
     with patch.object(widget_module, "_text", record_text):
         cycle.grab()
         check(f"{key} compact omits state text but keeps timer", not any(
