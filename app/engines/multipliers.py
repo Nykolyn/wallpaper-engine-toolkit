@@ -31,6 +31,11 @@ class QuotaUsage:
         self.cycle = cycle
         self.counted_runs = frozenset(counted_runs)
 
+    def at(self, key: str) -> tuple[int, int]:
+        """(multiplier, remaining) of a name already turned into its identity."""
+        multiplier = self._multipliers.get(key, 1)
+        return multiplier, max(multiplier - self._used[key], 0)
+
     def multiplier(self, name: str) -> int:
         return self._multipliers.get(identity(name), 1)
 

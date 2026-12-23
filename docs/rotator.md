@@ -38,7 +38,8 @@ a duplicate, and what should never move at all.
      across. Default 1000; the end of a cycle can produce smaller batches.
 2. On the Rotator page, **Next run** shows the reserve and `myprojects`, each
    with a ✓ once it has been found, the **batch** (the same setting as Folders
-   per run, changeable here too), how the batch is drawn, and **Rebuild the
+   per run, changeable here too), the [split of the batch](#shares-of-a-batch),
+   how the rest is drawn, and **Rebuild the
    playlist in Wallpaper Engine** — on by default; see
    [below](#wallpaper-engines-playlist).
 3. **Start rotation.** The folders are checked first, and anything broken is
@@ -62,11 +63,14 @@ itself, and the [Tracker](tracker.md) tells you when it is done.
 
 The left column is the run; the right, one table with three views.
 
-**Before a run** the left column is **Next run** — the folders, the batch, the
-draw and the playlist switch — and **What a run does**: the run's steps, each
-with what it will do this time, counted from the folders as they are now
-(*1 000 folders go back · 3 duplicates set aside*, *1 000 drawn from 8 204 with
-quota remaining*). The draw is weighted by each wallpaper's remaining
+![Before a run: the folders, the split of the batch and what the run will do on the left, the reserve with its favorites on the right (made-up data)](images/rotator-idle.png)
+
+**Before a run** the left column is **Next run** — the folders, the batch, its
+split, the draw and the playlist switch — and **What a run does**: the run's
+steps, each with what it will do this time, counted from the folders as they are
+now (*1 000 folders go back · 3 duplicates set aside*, *20 favorites · 20 with a
+Multiplier · 160 drawn from the rest*). In a short window the steps scroll, and
+Start rotation stays in view. The draw is weighted by each wallpaper's remaining
 appearances. A tail of 640 eligible wallpapers produces a batch of 640;
 only exhausted quotas cause the next run to begin a new reserve cycle.
 `[protected]` folders are a fact under
@@ -105,14 +109,16 @@ own pace). The table shows the history, the run just finished marked.
   a wallpaper already selected can still have quota left.
   `[protected]` folders are marked with a lock. The preview is a square
   250 × 250 or the [size Settings chooses](settings.md#appearance) (120 or 72 in a window too narrow for it), and a GIF one plays
-  while its row is on screen. Rows appear as soon as the
+  while its row is on screen. The heart beside the name is the folder's
+  [favorite](#favorites). Rows appear as soon as the
   folders are listed; titles, authors and sizes fill in as they are read, the
   visible rows first. Clicking a row opens that folder in Explorer. Each row
   ends with **Delete**, which sends
   it to the Recycle Bin after asking (or it is [deleted permanently](settings.md#deleting) if Settings says so) — a Workshop item unsubscribed first, as
   on the [Tracker](tracker.md#a-rows-actions) — and is refused while a run
-  is under way. The summary above counts the folders, the unused ones from
-  history, and the size once every folder has been measured. **Check folders**
+  is under way. The summary above counts the folders, those with quota left (in
+  Current, those swapped in today), the favorites, and the size once every folder
+  has been measured. **Check folders**
   runs [the reserve check](#the-reserve-check) on its own; **Open folder**
   opens it in Explorer.
 - **History**: a row per run — when it started, how long it took, what it
@@ -140,6 +146,36 @@ titles, types, previews and sizes come from a cache,
 changed since are read again, and sizes are measured, visible rows first, while
 the page is open. Leaving the page stops it; the next visit carries on.
 
+### Favorites
+
+A full heart, a lit name and an edge round the preview mark a favorite; a hollow
+heart, any other folder. A click on the heart changes it, as **Ctrl+D** does for
+the current row, and never opens the folder. The folders here are local copies,
+so their favorites are the Toolkit's own (`data/favorites.sqlite`), apart from
+the ones in Steam: Steam is not asked and need not be running. The
+[Tracker](tracker.md#favorites) shows the same hearts.
+
+Copies made before there were hearts get theirs once, when Steam's list has been
+read whole and the folders have been walked: a copy whose name, or the id in its
+`project.json`, is in that list becomes a favorite, and a message says how many.
+A heart removed after that does not come back. If the marks cannot be written,
+the status line says so and they are tried again no sooner than an hour later.
+
+- **Favorites** beside the filter leaves the favorites of the view, together with
+  the filter's words, and says how many there are, as the table's footer then
+  does (*4 favorites*, or *2 of 7 folders* with words in the filter). It is off
+  again when the window is next opened.
+- A list left empty says why: *No favorites yet*, with how to add one, *No folder
+  matches this filter*, or that the favorites are being read or cannot be.
+- The small heart in the **Folder** title sorts by them: favorites first, then
+  last; within each, the rows keep the order they had.
+- A click never moves a row. A heart removed while only favorites show leaves
+  its row where it is until the filter or the sort is used again.
+- Dotted hearts and *favorites not known* mean that the file could not be read;
+  a message says why. It is never replaced with an empty one.
+
+They get [a share of each batch](#shares-of-a-batch).
+
 ## How a run goes
 
 In this order, which is the order the page and the log show:
@@ -152,8 +188,10 @@ In this order, which is the order the page and the log show:
    has goes to the duplicates folder instead — duplicates are set aside here,
    not after the move.
 3. **Draw and move the new batch in**, choosing distinct wallpapers weighted
-   by Remaining. Each successful incoming move spends one appearance. Smaller
-   tail batches drain the cycle before quotas are restored for the next one.
+   by Remaining, after first filling the [shares](#shares-of-a-batch) kept for
+   favorites and for Multiplier above 1. Each successful incoming move spends one
+   appearance. Smaller tail batches drain the cycle before quotas are restored
+   for the next one.
 4. **Rebuild the playlist in Wallpaper Engine** and start it again — only with
    the switch on.
 
@@ -323,11 +361,16 @@ Both are in the [data folder](configuration.md#where-things-live) with
 everything else. (Until 3.0.0 a source run kept them apart, in
 `app/engines/data/`, the way the standalone tool did.)
 
-- `data/config.json` — the five settings above.
+- `data/config.json` — the settings above and the two
+  [shares of a batch](#shares-of-a-batch): `favorite_share` and
+  `multiplier_share` (default 10), each with `favorite_unit` /
+  `multiplier_unit`, `percent` (the default) or `number`.
 - `data/history.json` — one record per run: which folders moved,
   which were duplicates, how many came back, what failed.
 - `data/multipliers.json` — permanent multipliers, an optional cycle
   baseline and the quota entries for successful retries of older runs.
+- `data/favorites.sqlite` — the [favorites](#favorites), shared with the other
+  pages and the tray; a run only reads it.
 - `data/run_meta.json` and `data/logs/rotator/run-<id>.log` — see
   [below](#what-a-run-leaves-behind).
 - `data/library_meta.json` — the tables' cache: each folder's title, type,
@@ -377,7 +420,8 @@ version is kept through a save.
 - **Its record in `history.json`**, in the shape every version since 1.0 reads.
 - **An entry in `run_meta.json`**, by the run's id: when it started and
   finished and how long it took, how it ended (*clean*, *with problems*,
-  *stopped*, *failed*), the batch asked for, how many `[protected]` folders
+  *stopped*, *failed*), the batch asked for, how many favorites came in and how
+  many others with a Multiplier above 1, how many `[protected]` folders
   stayed, which folders failed in the return and which in the move, what
   happened to the playlist, when each step ended, its log file, and each
   retry. Kept apart because a version before 3.0.0 reads a record with a key
@@ -428,3 +472,45 @@ selection settings until its next run.
 
 Consolidating existing physical copies is a separate one-time manual operation.
 The Rotator only selects wallpapers and edits their multiplier quotas.
+
+### Shares of a batch
+
+A batch keeps a guaranteed minimum for **favorites** and for wallpapers **with a
+Multiplier** above 1, by default 10 % each. A share is a percentage of the batch,
+rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
+0 reserves nothing.
+
+**Split of the batch**, under Batch in Next run and again in **Start run N?**, sets
+both. Drag an edge of the bar, type a number, or move an edge with the arrow keys
+(1), Page Up and Page Down (10), Home and End; **% | number** changes the unit and
+keeps what it comes to, or the next whole percent above. More than the limit is
+taken as the limit, and a field left empty as 0. A change shows at once, is saved a
+moment later, and holds for the runs that follow; one made in the question counts
+for the run it starts. Nothing is listed again for it: the numbers
+come from the last count of the folders.
+
+Beside each share is what it comes to (*= 20*) and how many wallpapers with quota
+there are for it. *room for 60 only* and *only 12 left* say why it gets less, and
+the line under the split what happens then. *≥ 12* is a floor: how many with a
+Multiplier are left depends on which favorites are drawn. The bar's edges stand
+where the shares were asked for, and its coloured parts end where the wallpapers
+do. Before the folders are counted it shows the shares as asked.
+
+1. Favorites with quota are drawn first, weighted by Remaining.
+2. Then wallpapers with a Multiplier above 1 and quota, from those not yet drawn.
+   One that is both counts as a favorite.
+3. The rest of the batch is drawn from everything left, so more of either can
+   come in than its share. The batch is then shuffled, so a run stopped part-way
+   is a mix.
+
+`[protected]` folders stay where they are and count towards neither. A share
+follows the quotas like any draw: a favorite with nothing Remaining is not
+drawn, and on a new cycle everyone is back. When there are too few to fill a
+share the ordinary draw fills the gap; when the two ask for more than the batch,
+favorites are filled first. The page, the question and the run's log say the split
+(*20 favorites · 20 with a Multiplier · 160 drawn from the rest*) and any shortage.
+
+Favorites here are the local [marks](#favorites) in `data/favorites.sqlite`; a rotation never
+asks Steam. If that file cannot be read the run goes ahead with no favorites
+reserved, and the page, the question and the log warn. A [retry](#how-a-run-goes) only moves the folders
+that failed; no share applies to it.

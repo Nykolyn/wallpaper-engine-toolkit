@@ -8,7 +8,8 @@ preview (`tools/kit_preview.py`).
   shadows and focus rings outside a widget's own rectangle.
 - buttons, inputs, selection, chips, panels: the controls.
 - format: how every number, size, duration and date is written.
-- paths, tags, progress, cards, tables, thumbs: data display.
+- paths, tags, progress, cards, tables, marks, thumbs: data display.
+- split: how a rotation's batch is shared out.
 - log, toast, statusline, dialogs: feedback — what reports work, and what
   asks before acting.
 - shell: the frame — the title bar, the sidebar and its items, the page header.
@@ -16,8 +17,8 @@ preview (`tools/kit_preview.py`).
 from . import format
 from .base import Elided, Glyph, LiveDot, declare as declare_surface, label
 from .buttons import (
-    AccentButton, DangerButton, GhostButton, IconButton, LinkButton, SecondaryButton,
-    button_pixmap, button_size, icon_button_pixmap,
+    AccentButton, DangerButton, FavoritesButton, GhostButton, IconButton, LinkButton,
+    SecondaryButton, button_pixmap, button_size, icon_button_pixmap,
 )
 from .cards import MonitorCard, MonitorView, StatCard, ToolTile
 from .chips import Chip, chip_pixmap, chip_size
@@ -38,13 +39,14 @@ from .shell import (
     BrandMark, CaptionButton, NavItem, NavSection, NavState, NextInLoop, PageHeader, Sidebar,
     TitleBar,
 )
+from .split import BatchSplit
 from .statusline import StatusLine
 from .tables import (
     BusyCell, ButtonCell, ButtonsCell, Cell, CellButton, ChipCell, Column, DiscCell, Group,
     ListRow, ListRowDelegate, RowDelegate, RowList, SkeletonRows, Table, TableBar, TableFooter,
     TableHeader, TableModel, TableSummary, Thumb, buttons_width, disc_pixmap, paint_list_row,
     paint_spinner, paint_thumb,
-    CheckCell, TagsCell, ProgressCell, SpinCell,
+    CheckCell, MarkCell, TagsCell, ProgressCell, SpinCell,
 )
 from .tags import TagPopup, TagSelect
 from .thumbgrid import ThumbGrid
@@ -55,19 +57,20 @@ __all__ = [
     "ICON_NAMES", "icon", "pixmap", "svg",
     "Glyph", "Elided", "LiveDot", "declare_surface", "label", "format",
     "AccentButton", "SecondaryButton", "DangerButton", "GhostButton", "IconButton", "LinkButton",
+    "FavoritesButton",
     "button_pixmap", "button_size", "icon_button_pixmap",
     "TextInput", "SpinBox", "Dropdown", "DropdownPopup",
     "Checkbox", "Toggle", "SegmentedControl", "Pagination", "page_numbers",
     "Chip", "chip_pixmap", "chip_size",
     "GlassPanel", "Overline", "Rule", "CardTitle", "Callout", "MetricStrip", "IconDisc",
     "EmptyState", "StepList", "ActivityLine", "Spinner",
-    "PathField", "TagSelect", "TagPopup",
+    "PathField", "TagSelect", "TagPopup", "BatchSplit",
     "ProgressBar", "ProgressRing",
     "StatCard", "MonitorCard", "MonitorView", "ToolTile",
     "Table", "TableModel", "TableHeader", "RowDelegate", "Column", "Cell", "ChipCell", "Group",
     "ButtonCell", "ButtonsCell", "CellButton", "buttons_width", "BusyCell", "DiscCell",
     "disc_pixmap", "paint_spinner",
-    "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
+    "MarkCell", "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
     "TableBar", "TableSummary", "TableFooter", "ListRow", "ListRowDelegate", "RowList",
     "SkeletonRows",
     "paint_list_row", "Thumb", "paint_thumb", "ThumbGrid", "ThumbLoader",

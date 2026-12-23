@@ -75,6 +75,7 @@ class Widget(QObject):
     settings_requested = Signal()
     visibility_changed = Signal(bool)
     player_requested = Signal(str, str)
+    favorite_requested = Signal(str, bool)
 
     def __init__(self, settings, *, profile_key="default", screen=None):
         super().__init__()
@@ -93,6 +94,9 @@ class Widget(QObject):
 
     def show(self):
         self.visible = True
+
+    def isVisible(self):
+        return self.visible
 
     def hide(self):
         self.visible = False
@@ -206,6 +210,194 @@ with patch.object(tracker_tray, "TrackerFeed", Feed), \
     for window in real_tray.widgets.values():
         window.close()
 print("PASS real per-monitor windows share metadata, expose missing playlists and hide independently")
+
+# Favorites: real widgets and the tray, over a service in memory.
+from fake_favorites import FakeFavorites
+
+WORKSHOP = "X:\\steam\\steamapps\\workshop\\content\\431960\\77"
+RESERVE = "X:\\reserve\\dunes"
+said, now = [], [1000.0]
+settings = Settings({"tracker": {"primary": "Monitor0"}, "widget": {"enabled": True, "layout": "per_monitor",
+    "profiles": {name: {"layer": "normal"} for name in ("Monitor0", "Monitor1")}}})
+settings.save()
+
+
+def on_screen(monitor, current):
+    return SimpleNamespace(monitor=monitor, playlist="Sky", seen=2, total=10, percent=20, current=current,
+                           current_title="Wall")
+
+
+def marked_tray(service):
+    with patch.object(tracker_tray, "TrackerFeed", Feed), \
+            patch.object(tracker_tray, "WallpaperTimer", lambda *a, **k: clock), \
+            patch.object(tracker_tray, "display_rects", return_value=native_rects), \
+            patch.object(tracker_tray, "QSystemTrayIcon", Shell), \
+            patch.object(tracker_tray, "FavoritesService", service):
+        tray = tracker_tray.TrackerTray(app, Listener())
+    tray.clock_timer.stop()
+    return tray
+
+
+with patch.object(tracker_tray, "log", said.append), \
+        patch.object(tracker_tray, "time", SimpleNamespace(monotonic=lambda: now[0])):
+    tray = marked_tray(lambda: FakeFavorites(on=[WORKSHOP]))
+    service = tray.favorites
+    tray.results = [on_screen("Monitor0", WORKSHOP.replace("\\", "/") + "/a.mp4"),
+                    on_screen("Monitor1", RESERVE + "\\scene.pkg")]
+    now[0] += 3660
+    for _ in range(4):
+        tray._tick_clock()
+    assert not service.calls, "no widget is shown: neither the file nor Steam is asked"
+    now[0] -= 3660
+    tray._set_widget_visible(True)
+    rows = [tray.widgets[name].rows[0] for name in ("Monitor0", "Monitor1")]
+    assert [row.favorite for row in rows] == ["on", "off"] and rows[0].folder == WORKSHOP and rows[1].folder == RESERVE
+    tray._tick_clock()
+    assert service.calls == [("poll",)], "a widget just shown looks at once"
+
+    tray.widgets["Monitor1"].favorite_requested.emit(RESERVE, True)
+    assert ("toggle", RESERVE) in service.calls and [row.favorite for row in rows] == ["on", "on"]
+    service.elsewhere(RESERVE)
+    assert rows[1].favorite == "off", "a change the window made shows without a reading"
+
+    # The menu acts on the wallpaper it was opened for, which may be another one by now,
+    # and only while that one's mark is still what its words were made from.
+    toggles = lambda: [call for call in service.calls if call[0] == "toggle"]   # noqa: E731
+    before, change = len(toggles()), tray.widgets["Monitor0"].build_menu().actions()[2]
+    assert change.text() == "Remove from favorites"
+    tray.results[0].current = "X:\\reserve\\another\\a.mp4"
+    tray._render_widget()
+    assert rows[0].folder == "X:\\reserve\\another"
+    service.elsewhere(WORKSHOP)
+    change.trigger()
+    assert len(toggles()) == before and service.value(WORKSHOP) is False, "the words are out of date"
+    service.elsewhere(WORKSHOP)
+    change.trigger()
+    assert toggles()[before:] == [("toggle", WORKSHOP)] and service.value(WORKSHOP) is False
+    assert rows[0].favorite == "off" and service.value(rows[0].folder) is False
+    service.elsewhere(WORKSHOP)
+    tray.results[0].current = WORKSHOP + "\\a.mp4"
+    tray._render_widget()
+
+    service.toggle(WORKSHOP)
+    service.refuse(WORKSHOP, "Steam is not running.")
+    assert rows[0].favorite == "refused-on"
+    assert "Steam refused the change: Steam is not running" in rows[0].toolTip()
+    assert "Steam refused the change: Steam is not running" in rows[0].accessibleDescription()
+    service.failed.clear()
+    service.changed.emit()
+    assert rows[0].favorite == "on" and "refused" not in rows[0].toolTip()
+    service.toggle(RESERVE)
+    service.refuse(RESERVE, "the disk is full")
+    assert "The change was not saved: the disk is full" in rows[1].toolTip(), "a local one is not Steam's to refuse"
+    service.failed.clear()
+
+    # both monitors show one wallpaper: the widget that was clicked plays the change
+    tray.results[1].current = tray.results[0].current
+    tray._render_widget()
+    for row in rows:
+        row._change = None
+    tray.widgets["Monitor1"]._ask_favorite(WORKSHOP, "Monitor1", False)
+    kinds = lambda: [row._change and row._change.kind for row in rows]          # noqa: E731
+    app.processEvents()
+    for row in rows:
+        row.grab()
+    from app import animations
+    with patch.object(animations, "ENABLED", True):
+        tray.widgets["Monitor0"]._ask_favorite(WORKSHOP, "Monitor0", True)
+        assert kinds() == ["add", "quiet"], kinds()
+        service.refuse(WORKSHOP, "Steam is not running")
+        assert kinds() == ["refused", "quiet"], kinds()
+        for row in rows:
+            row.settle()
+        service.elsewhere(WORKSHOP)
+        assert kinds() == ["quiet", "quiet"], kinds()
+
+    tray.results[1].current = RESERVE + "\\scene.pkg"
+    service.unread = True
+    tray._render_widget()
+    assert rows[0].favorite == "unknown" and "Steam's list has not been read" in rows[0].heart.toolTip()
+    assert rows[1].favorite != "unknown"
+    service.problem = "favorites.sqlite could not be used"
+    tray._render_widget()
+    assert "The favorites cannot be read: favorites.sqlite could not be used" in rows[1].heart.toolTip()
+    service.problem = ""
+    for current in (None, "", "scene.pkg"):
+        tray.results[1].current = current
+        tray._render_widget()
+        assert rows[1].favorite == "unknown" and rows[1].heart.toolTip() == "No wallpaper on this monitor", current
+
+    # Steam's list
+    reads = lambda: [call for call in service.calls if call[0] == "refresh"]    # noqa: E731
+    now[0] += 59
+    tray._tick_clock()
+    assert not reads()
+    now[0] += 1
+    for _ in range(3):
+        tray._tick_clock()
+    assert reads() == [("refresh", False)], "a minute after the start, unforced"
+    now[0] += 3658
+    tray._tick_clock()
+    assert len(reads()) == 1
+    now[0] += 2
+    tray._tick_clock()
+    assert reads() == [("refresh", False)] * 2, "and a minute after each hour the service waits after a failure"
+    tray._set_widget_visible(False)
+    now[0] += 24 * 3600
+    count = len(service.calls)
+    tray._tick_clock()
+    assert len(service.calls) == count, "hidden again, it asks for nothing"
+    asked = len(reads())
+    tray._set_widget_visible(True)
+    for _ in range(3):
+        tray._tick_clock()
+    assert len(reads()) == asked + 1, "shown again, once"
+    said.clear()
+    tray.icon.showMessage = lambda *a: said.append("a balloon")
+    service.end_read("Steam is not running")
+    service.end_read("Steam is not running")
+    assert said == ["favorites: Steam's list was not read: Steam is not running"], "once, not every hour"
+    service.end_read()
+    service.end_read("Steam is not running")
+    assert len(said) == 2, "and again after a read that worked"
+    for window in tray.widgets.values():
+        window.close()
+print("PASS the tray's widgets show each folder's favorite, change it, say why not, and ask only while seen")
+
+# Another process's change, through the file both share. Only a local mark: Steam is never asked.
+from app.engines.favorites import FavoritesStore
+from app.favorites_service import FavoritesService
+
+
+def nobody(**_):
+    raise AssertionError("Steam was asked")
+
+
+tray = marked_tray(lambda: FavoritesService(connect=nobody))
+tray.results = [on_screen("Monitor0", RESERVE + "\\scene.pkg")]
+tray._set_widget_visible(True)
+row = tray.widgets["Monitor0"].rows[0]
+
+
+def becomes(state):
+    until = time.monotonic() + 30
+    while row.favorite != state and time.monotonic() < until:
+        app.processEvents()
+        time.sleep(.005)
+    return row.favorite == state
+
+
+assert becomes("off")
+FavoritesStore().set_local("dunes", True)
+tray.favorites.poll()
+assert becomes("on"), "a change written by the window appears after a look at the file"
+tray.widgets["Monitor0"]._ask_favorite(RESERVE, "Monitor0", False)
+assert row.favorite == "off", "at the click"
+tray.favorites.stop()
+assert FavoritesStore().snapshot().is_local("dunes") is False
+for window in tray.widgets.values():
+    window.close()
+print("PASS the window's change appears after a look at the shared file, and a click is saved there")
 
 listener = Listener()
 application = SimpleNamespace(setApplicationName=lambda *a: None,

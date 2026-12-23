@@ -36,7 +36,8 @@ optionally a thumb or a glyph before the text. The model's `cell()` returns a
 string, a `Cell` (text in another tone) or a `ChipCell` for each one; or a cell
 that acts: a `ButtonCell` (a text button), a `ButtonsCell` (glyph buttons side by
 side, a row's actions), a `BusyCell` or a `DiscCell`.
-`TagsCell`, `CheckCell` and `ProgressCell` describe Creator rows.
+`TagsCell`, `CheckCell` and `ProgressCell` describe Creator rows. A `MarkCell`
+is a `Cell` with the favorite's heart before its text (`marks.py`).
 
 `ListRow` is the same row for list views (the author list, recent activity):
 a dataclass of what a row says, `paint_list_row` to draw it in any state, and
@@ -46,7 +47,7 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Hashable, Iterable, Sequence
 
 from PySide6.QtCore import (
@@ -54,7 +55,8 @@ from PySide6.QtCore import (
     QItemSelectionModel, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
-    QCursor, QFont, QFontMetricsF, QMovie, QPainter, QPainterPath, QPen, QPixmap,
+    QCursor, QFont, QFontMetricsF, QKeySequence, QMovie, QPainter, QPainterPath, QPen, QPixmap,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QLabel, QListView, QSizePolicy, QStyle,
@@ -62,7 +64,7 @@ from PySide6.QtWidgets import (
 )
 
 from ... import animations, theme
-from . import icons
+from . import icons, marks
 from .base import label
 from .buttons import button_pixmap, button_size, icon_button_pixmap
 from .chips import chip_pixmap, chip_size
@@ -344,6 +346,8 @@ class Column:
       title is lit while no column sorts.
     - `thumb`: a `theme.THUMB` size drawn before the text; `icon`: a glyph.
     - `elide`: "right", or "left" for paths, whose end is the part that tells.
+    - `mark`: the column's cells are MarkCells: a small heart in its title, above
+      theirs, sorts by the mark.
     """
     title: str
     width: int | None = None
@@ -357,6 +361,7 @@ class Column:
     elide: str = "right"
     natural: bool = False
     min_width: int = 0
+    mark: bool = False
 
     def __post_init__(self) -> None:
         if self.align not in ALIGNMENTS:
@@ -383,6 +388,22 @@ class Cell:
     sub: str = ""
     sub_tone: str | None = None
     icon_tone: str | None = None
+
+
+@dataclass(frozen=True)
+class MarkCell(Cell):
+    """A wallpaper's name with the favorite's heart before it, after the
+    column's thumb; a favorite's name, preview and cell are lit. `mark` is the
+    favorites service's state (`marks.STATES`). A click on the heart, or Ctrl+D
+    on its row, is `Table.action_clicked(row, column, "favorite")` and never a
+    click on the row; an `unknown` one takes none. `mark_tip` replaces the tool
+    tip that says what a click does. Its column is aligned left."""
+    mark: str = "off"
+    mark_tip: str = ""
+
+    def __post_init__(self) -> None:
+        if self.mark not in marks.STATES:
+            raise ValueError(f"no mark {self.mark!r}; there are {', '.join(marks.STATES)}")
 
 
 @dataclass(frozen=True)
@@ -681,7 +702,8 @@ class TableModel(QAbstractTableModel):
     """The rows of a Table. Give it the items and the columns; override
     `cell(item, column)` to say what each cell shows (the default indexes the
     item like a tuple), `sort_key(item, column)` to sort by something other
-    than the text, `thumb_source(item)` for a thumb column's folder,
+    than the text, `mark_key(item)` to sort by the favorite's mark,
+    `thumb_source(item)` for a thumb column's folder,
     `row_dimmed(item)` for rows drawn faint, and `row_tone(item)` for a row
     marked in a hue ("ok": the run that just finished cleanly).
 
@@ -703,6 +725,8 @@ class TableModel(QAbstractTableModel):
         self._filter: Callable | None = None
         self._sort_column = -1
         self._sort_order = Qt.AscendingOrder
+        self._mark_order = None             # over the column's sort, which it keeps
+        self.empty_text = ""                # what a view says while no row shows
         self._display: list[int] = []       # item index, or -(group index + 1)
         self._group_rows: list[int] = []
         self._stripe = bytearray()
@@ -719,6 +743,10 @@ class TableModel(QAbstractTableModel):
     def sort_key(self, item, column: int):
         """What a column sorts by. The text, unless overridden with a number."""
         return _text_of(self.cell(item, column))
+
+    def mark_key(self, item) -> bool | None:
+        """Whether an item is a favorite, for `sort_by_mark`; None: not known."""
+        return None
 
     def thumb_source(self, item) -> str | None:
         """The wallpaper folder (or preview file) a thumb column shows."""
@@ -778,6 +806,11 @@ class TableModel(QAbstractTableModel):
             reverse = self._sort_order == Qt.DescendingOrder
             for _, rows in runs:
                 rows.sort(key=by, reverse=reverse)
+        if self._mark_order is not None:
+            rank = {True: 0, None: 1, False: 2}
+            for _, rows in runs:
+                rows.sort(key=lambda i: rank[self.mark_key(items[i])],
+                          reverse=self._mark_order == Qt.DescendingOrder)
         display: list[int] = []
         stripe = bytearray()
         self._counts = [0] * len(self._groups)
@@ -860,6 +893,12 @@ class TableModel(QAbstractTableModel):
     # -- sorting
 
     def sort_column(self) -> int:
+        """The column the rows are sorted by; -1 for none, or while the mark sorts."""
+        return self._sort_column if self._mark_order is None else -1
+
+    def sorted_within(self) -> int:
+        """`sort_column`, or while the mark sorts the column that orders the rows of
+        one mark: values that change in it need a `resort`."""
         return self._sort_column
 
     def sort_order(self):
@@ -873,6 +912,25 @@ class TableModel(QAbstractTableModel):
         self.beginResetModel()
         self._sort_column = column
         self._sort_order = order
+        self._mark_order = None
+        self._rebuild()
+        self.endResetModel()
+
+    def resort(self) -> None:
+        """The same filter and sort again, by what the rows say now."""
+        self.beginResetModel()
+        self._rebuild()
+        self.endResetModel()
+
+    def mark_order(self) -> Qt.SortOrder | None:
+        """The order `sort_by_mark` set; None when the mark does not sort."""
+        return self._mark_order
+
+    def sort_by_mark(self, order=Qt.AscendingOrder) -> None:
+        """Favorites first (Ascending) or last, the unknown between, within each
+        group; rows of one mark keep the order they were in. Until `sort`."""
+        self.beginResetModel()
+        self._mark_order = order
         self._rebuild()
         self.endResetModel()
 
@@ -905,7 +963,12 @@ class TableModel(QAbstractTableModel):
             if group is not None:
                 return f"{group.title} · {self.group_note(row)}" if column == 0 else None
             item = self.item_at(row)
-            return None if item is None else _text_of(self.cell(item, column))
+            if item is None:
+                return None
+            value = self.cell(item, column)
+            if role == Qt.AccessibleTextRole and isinstance(value, MarkCell):
+                return f"{value.text}, {marks.words(value.mark)}"
+            return _text_of(value)
         if role == Qt.TextAlignmentRole:
             return int(ALIGNMENTS[self.columns[column].align] | Qt.AlignVCenter)
         return None
@@ -917,6 +980,18 @@ class TableModel(QAbstractTableModel):
             if role == Qt.TextAlignmentRole:
                 return int(ALIGNMENTS[self.columns[section].align] | Qt.AlignVCenter)
         return None
+
+
+def paint_empty(view: QAbstractItemView) -> None:
+    """The model's `empty_text` at the top of a view that has no rows."""
+    model = view.model()
+    if isinstance(model, TableModel) and model.empty_text and not model.rowCount():
+        painter = QPainter(view.viewport())
+        painter.setFont(theme.font("type.bodySm"))
+        painter.setPen(theme.color("text.mid"))
+        pad = theme.TABLE_PAD
+        painter.drawText(QRectF(pad, 0, view.viewport().width() - 2 * pad, theme.TABLE_EMPTY),
+                         Qt.AlignCenter | Qt.TextWordWrap, model.empty_text)
 
 
 # ---- painting a row -----------------------------------------------------------------------------
@@ -1060,6 +1135,7 @@ class RowDelegate(QStyledItemDelegate):
         self._font = None
         self._dpr = 1.0
         self._row = -1
+        self._faded: float | None = None    # the opacity of the row being drawn
         self.tiles = RowTiles()
 
     def begin(self, dpr: float) -> None:
@@ -1137,23 +1213,41 @@ class RowDelegate(QStyledItemDelegate):
         if table.spins(row):
             # A spinner or a sweeping bar moves every frame: no tile would last.
             self._paint_whole(painter, QRect(x, y, width, height), model, item, values, spans,
-                              fill, edge, focused, faded)
+                              fill, edge, focused, faded, tile=False)
             return
         looks = tuple(self._look(row, c, value) for c, value in enumerate(values)
-                      if isinstance(value, (ButtonCell, ButtonsCell)))
+                      if isinstance(value, (ButtonCell, ButtonsCell, MarkCell)))
         thumbs = tuple(table.thumb_key(model.thumb_source(item), table.thumb_size(column))
                        for column in columns if column.thumb)
-        key = (values, looks, thumbs, spans_key, width, height, self._dpr, fill, edge,
-               focused, faded)
-        tile = self.tiles.get(key, width, height, self._dpr, lambda p: self._paint_whole(
-            p, QRect(0, 0, width, height), model, item, values, spans, fill, edge, focused,
-            faded))
-        painter.drawPixmap(x, y, tile)
-        if table.playing():
-            self._paint_frames(painter, model, item, x, y, height, spans, faded)
 
-    def _paint_frames(self, painter: QPainter, model: "TableModel", item, x: int, y: int,
-                      height: int, spans, faded) -> None:
+        def tile(values: tuple) -> QPixmap:
+            key = (values, looks, thumbs, spans_key, width, height, self._dpr, fill, edge,
+                   focused, faded)
+            return self.tiles.get(key, width, height, self._dpr, lambda p: self._paint_whole(
+                p, QRect(0, 0, width, height), model, item, values, spans, fill, edge, focused,
+                faded))
+
+        change = table.mark_change(row)
+        painter.drawPixmap(x, y, tile(values) if change is None
+                           else self._changing_tile(tile, values, height, *change))
+        if table.playing():
+            self._paint_frames(painter, model, item, values, x, y, height, spans, faded)
+
+    def _changing_tile(self, tile: Callable[[tuple], QPixmap], values: tuple, height: int,
+                       how: str, ms: float) -> QPixmap:
+        """The row on its way from one look of its mark to the other."""
+        c = next((c for c, value in enumerate(values) if isinstance(value, MarkCell)), -1)
+        if c < 0 or values[c].mark == "unknown":
+            return tile(values)
+        on = marks.is_on(values[c].mark)
+        before, after = (tile((*values[:c], replace(values[c], mark=mark), *values[c + 1:]))
+                         for mark in marks.ends(how, on))
+        box = self._table.mark_box(c, height / 2)
+        left, width = self._table.cell_span(c)
+        return marks.blend(before, after, QRectF(left, 0, width, height), box.center(), how, ms, on)
+
+    def _paint_frames(self, painter: QPainter, model: "TableModel", item, values: tuple, x: int,
+                      y: int, height: int, spans, faded) -> None:
         """An animated preview's frame, over the still its row's tile holds."""
         table = self._table
         source = model.thumb_source(item)
@@ -1167,7 +1261,11 @@ class RowDelegate(QStyledItemDelegate):
             h = theme.THUMB[size][1]
             if faded is not None:
                 painter.setOpacity(faded)
-            painter.drawPixmap(QPointF(x + spans[c][0], y + height / 2 - h / 2), frame)
+            at = QPointF(x + spans[c][0], y + height / 2 - h / 2)
+            painter.drawPixmap(at, frame)
+            if isinstance(values[c], MarkCell) and marks.is_on(values[c].mark):
+                painter.drawPixmap(at - QPointF(1, 1),
+                                   marks.thumb_edge(theme.THUMB[size], self._dpr))
             if faded is not None:
                 painter.setOpacity(1.0)
 
@@ -1175,6 +1273,8 @@ class RowDelegate(QStyledItemDelegate):
         """How a cell that answers the pointer looks on this row now: part of its key."""
         if isinstance(value, ButtonCell):
             return self._table.button_look(row, c, value)
+        if isinstance(value, MarkCell):
+            return self._table.mark_look(row, c)
         return tuple(self._table.action_look(row, c, button)
                      if button is not None and not button.mark else None
                      for button in value.buttons)
@@ -1186,28 +1286,55 @@ class RowDelegate(QStyledItemDelegate):
         self._font = None
 
     def _paint_whole(self, painter: QPainter, rect: QRect, model: TableModel, item,
-                     values: Sequence, spans, fill, edge, focused: bool, faded) -> None:
-        """The row as it always was drawn: its ground, then each cell."""
+                     values: Sequence, spans, fill, edge, focused: bool, faded, *,
+                     tile: bool = True) -> None:
+        """The row as it always was drawn: its ground, then each cell. `tile` False:
+        straight onto the view, over what lies under the table."""
         self._font = None               # a tile is a painter of its own
         if fill:
             painter.fillRect(rect, self.colour(fill))
+        for c, value in enumerate(values):
+            if isinstance(value, MarkCell) and marks.is_on(value.mark) and spans[c][1] > 0:
+                self._paint_wash(painter, c, rect, fill if tile else None, bool(edge), faded)
         if edge:
             painter.fillRect(rect.x(), rect.y(), theme.TABLE_SELECT_EDGE, rect.height(),
                              self.colour(edge))
         if focused:
             paint_row_ground(painter, QRectF(rect), focused=True)
             self._font = None
+        self._faded = faded
         if faded is not None:
             painter.setOpacity(faded)
         top, height = rect.y(), rect.height()
         for c, column in enumerate(model.columns):
             left, width = spans[c]
             if width > 0:
+                lit = isinstance(values[c], MarkCell) and marks.is_on(values[c].mark)
                 self.paint_cell(painter, left, top, width, height, model, item, c, column,
                                 values[c])
+                if lit and faded is not None:
+                    painter.setOpacity(faded)       # its name is dimmed less
         if faded is not None:
             painter.setOpacity(1.0)
-        self._font = None
+        self._font = self._faded = None
+
+    def _paint_wash(self, painter: QPainter, c: int, rect: QRect, fill: str | None, edged: bool,
+                    faded: float | None) -> None:
+        """A favorite's light, in place of the row's `fill` under it (over it,
+        when None): across its cell, or, on a row whose own edge says something
+        (selected, a tone), from the heart on."""
+        left, width = self._table.cell_span(c)
+        if edged:
+            start = self._table.mark_left(c)
+            left, width = start, left + width - start
+        if fill:
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.drawPixmap(QPointF(left, rect.y()), marks.wash_pixmap(
+            width, rect.height(), theme.MARK_WASH_EDGED if edged else theme.MARK_WASH,
+            theme.MARK_WASH_IN_EDGED if edged else theme.MARK_WASH_IN if c else 0, self._dpr,
+            fill, 1.0 if faded is None else faded))
+        if fill:
+            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
 
     def paint_group(self, painter: QPainter, rect: QRectF, group: Group | None, note: str) -> None:
         if group is None:
@@ -1268,12 +1395,27 @@ class RowDelegate(QStyledItemDelegate):
             value = model.cell(item, c)
         x, right = left, left + width
         middle = top + height / 2
+        marked = isinstance(value, MarkCell)
+        lit = marked and marks.is_on(value.mark)
         if column.thumb:
             size = self._table.thumb_size(column)
             w, h, _ = theme.THUMB[size]
             painter.drawPixmap(QPointF(x, middle - h / 2),
                                self._table.thumb_tile(model.thumb_source(item), size))
-            x += w + theme.THUMB_GAP
+            if lit:
+                painter.drawPixmap(QPointF(x - 1, middle - h / 2 - 1),
+                                   marks.thumb_edge(theme.THUMB[size], self._dpr))
+            x += w + (theme.MARK_GAP[0] if marked else theme.THUMB_GAP)
+        if marked:
+            # A dimmed row is behind you; its heart is still one to press.
+            dimmed = self._faded == theme.DIM_OPACITY
+            if dimmed:
+                painter.setOpacity(1.0)
+            painter.drawPixmap(QPointF(x, middle - theme.MARK / 2), marks.mark_pixmap(
+                value.mark, self._table.mark_look(self._row, c), self._dpr))
+            if dimmed:
+                painter.setOpacity(theme.MARK_NAME_DIM if lit else self._faded)
+            x += theme.MARK + theme.MARK_GAP[1]
         if column.icon:
             size = theme.TABLE_ICON
             painter.drawPixmap(QPointF(x, middle - size / 2),
@@ -1390,6 +1532,8 @@ class RowDelegate(QStyledItemDelegate):
                 painter.drawPixmap(QPointF(x, middle - size / 2),
                                    icons.pixmap(value.icon, value.icon_tone or tone, size, self._dpr))
                 box.setLeft(x + size + theme.TABLE_ICON_GAP)
+            if lit:
+                tone = "favorite.name"
             if value.sub:
                 token = column.type_token()
                 main = self._fonts.get(token, value.strong)[1].height()
@@ -1399,7 +1543,8 @@ class RowDelegate(QStyledItemDelegate):
                            token, tone, align, column.elide, value.strong)
                 self._text(painter, QRectF(box.left(), first + main + theme.TABLE_SUB_GAP,
                                            box.width(), sub),
-                           value.sub, "type.monoXs", value.sub_tone or "text.lo", align, "right")
+                           value.sub, "type.monoXs",
+                           value.sub_tone or ("text.mid" if lit else "text.lo"), align, "right")
                 return
             self._text(painter, box, value.text, column.type_token(),
                        tone, align, column.elide, value.strong)
@@ -1468,6 +1613,7 @@ class TableHeader(QHeaderView):
         self._table = table
         self._fonts = _Fonts()
         self._hot = -1
+        self._hot_mark = self._pressed_mark = -1    # the column whose heart is under the pointer, held
         self.setSectionsClickable(True)
         self.setHighlightSections(False)
         self.setSortIndicatorShown(False)     # the model holds the sort; this draws it
@@ -1481,15 +1627,77 @@ class TableHeader(QHeaderView):
 
     def mouseMoveEvent(self, event) -> None:    # noqa: N802 - Qt's name
         super().mouseMoveEvent(event)
-        hot = self.logicalIndexAt(event.position().toPoint())
-        if hot != self._hot:
-            self._hot = hot
+        mark = self._mark_at(event.position())
+        hot = self.logicalIndexAt(event.position().toPoint()) if mark < 0 else -1
+        if (hot, mark) != (self._hot, self._hot_mark):
+            self._hot, self._hot_mark = hot, mark
             self.viewport().update()
 
     def leaveEvent(self, event) -> None:        # noqa: N802 - Qt's name
         super().leaveEvent(event)
-        self._hot = -1
+        self._hot = self._hot_mark = -1
         self.viewport().update()
+
+    # -- the heart that sorts by the mark
+
+    def mark_box(self, c: int) -> QRectF:
+        """Its button in a mark column's title: the heart above the rows' hearts."""
+        width, glyph = theme.MARK_SORT
+        middle = self._table.mark_box(c, 0).center().x()
+        return QRectF(middle - glyph / 2 - theme.SP_6, 1, width, self.height() - 3)
+
+    def _mark_at(self, pos) -> int:
+        model = self._table.model()
+        if not isinstance(model, TableModel):
+            return -1
+        return next((c for c, column in enumerate(model.columns)
+                     if column.mark and self.mark_box(c).contains(pos)), -1)
+
+    def mousePressEvent(self, event) -> None:   # noqa: N802 - Qt's name
+        if event.button() == Qt.LeftButton:
+            self._pressed_mark = self._mark_at(event.position())
+            if self._pressed_mark >= 0:
+                return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:     # noqa: N802 - Qt's name
+        if self._mark_at(event.position()) >= 0:
+            self.mousePressEvent(event)
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:     # noqa: N802 - Qt's name
+        pressed, self._pressed_mark = self._pressed_mark, -1
+        if pressed < 0:
+            super().mouseReleaseEvent(event)
+        elif self._mark_at(event.position()) == pressed:
+            first = self._table.model().mark_order() == Qt.AscendingOrder
+            self._table.sort_by_mark(Qt.DescendingOrder if first else Qt.AscendingOrder)
+
+    def viewportEvent(self, event) -> bool:     # noqa: N802 - Qt's name
+        if event.type() == QEvent.ToolTip and self._mark_at(QPointF(event.pos())) >= 0:
+            QToolTip.showText(event.globalPos(), "Sort by favorite", self.viewport())
+            return True
+        return super().viewportEvent(event)
+
+    def _paint_mark(self, painter: QPainter, c: int, order) -> None:
+        box = self.mark_box(c)
+        if c == self._hot_mark:
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.color("surface.press"))
+            painter.drawRoundedRect(box, theme.R_MD, theme.R_MD)
+            painter.restore()
+        glyph, arrow = theme.MARK_SORT[1], theme.TABLE_SORT_ICON
+        tone = ("favorite" if order is not None else "text.hi" if c == self._hot_mark
+                else "text.lo")
+        x, middle, dpr = box.left() + theme.SP_6, box.center().y(), self.devicePixelRatioF()
+        painter.drawPixmap(QPointF(x, middle - glyph / 2), icons.pixmap(
+            "heart" if order is None else "heartFull", tone, glyph, dpr))
+        if order is not None:
+            painter.drawPixmap(QPointF(x + glyph + theme.SP_2, middle - arrow / 2), icons.pixmap(
+                "sortUp" if order == Qt.AscendingOrder else "chevD", tone, arrow, dpr))
 
     def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
         painter = QPainter(self.viewport())
@@ -1501,6 +1709,7 @@ class TableHeader(QHeaderView):
         if not isinstance(model, TableModel):
             return
         sorted_by, order = model.sort_column(), model.sort_order()
+        by_mark = model.mark_order()
         font, metrics = self._fonts.get("type.tableHead")
         for c, (left, width) in enumerate(self._table.column_spans()):
             column = model.columns[c]
@@ -1509,7 +1718,10 @@ class TableHeader(QHeaderView):
             box = QRectF(left, 0, width, rect.height() - 1)
             title = column.title.upper()
             lit = (c == sorted_by or (column.sortable and c == self._hot)
-                   or (column.natural and sorted_by < 0))
+                   or (column.natural and sorted_by < 0 and by_mark is None))
+            if column.mark:
+                self._paint_mark(painter, c, by_mark)
+                box.setRight(min(box.right(), self.mark_box(c).left()))
             icon = theme.TABLE_SORT_ICON + theme.SP_4 if c == sorted_by else 0
             shown = metrics.elidedText(title, Qt.ElideRight, max(0.0, box.width() - icon))
             text_w = metrics.horizontalAdvance(shown)
@@ -1554,7 +1766,8 @@ class Table(QTableView):
 
     sort_changed = Signal(int, object)      # column, Qt.SortOrder
     button_clicked = Signal(int, int)       # row, column: a ButtonCell was clicked
-    action_clicked = Signal(int, int, str)  # row, column, key: a ButtonsCell's button
+    # row, column, key: a ButtonsCell's button, or "favorite" for a MarkCell's heart
+    action_clicked = Signal(int, int, str)
 
     def __init__(self, parent: QWidget | None = None, *, loader: ThumbLoader | None = None):
         super().__init__(parent)
@@ -1596,6 +1809,10 @@ class Table(QTableView):
         self._pressed_button: tuple[int, int, str | None] | None = None
         self._spinning: set[int] = set()
         self._ticker: animations.LoopTicker | None = None
+        self._marks = marks.MarkPlayer(self, self._update_mark)
+        shortcut = QShortcut(QKeySequence("Ctrl+D"), self, self._press_current_mark,
+                             context=Qt.WidgetShortcut)
+        shortcut.setAutoRepeat(False)
 
         self._loader = loader or ThumbLoader(self)
         self._loader.local_done.connect(self._thumb_arrived)
@@ -1606,6 +1823,7 @@ class Table(QTableView):
         # keys whose still came from a GIF: the only ones whose copies are asked for
         self._animatable: set[str] = set()
         self._players: dict[str, QMovie] = {}
+        self._still = False
         self._frames: dict[tuple[str, str], QPixmap] = {}    # (key, size) → frame tile
         self._frame_images: dict[str, QPixmap] = {}         # key → the frame playing
         self._pixmaps: OrderedDict[str, QPixmap | None] = OrderedDict()
@@ -1737,7 +1955,8 @@ class Table(QTableView):
         for c, column in enumerate(model.columns):
             if column.width is None and column.thumb in theme.THUMB_NARROWER and c < header.count():
                 left, right = self._pads(c, len(model.columns) - 1)
-                room = header.sectionSize(c) - missing - left - right - theme.THUMB_GAP
+                gap = theme.MARK + sum(theme.MARK_GAP) if column.mark else theme.THUMB_GAP
+                room = header.sectionSize(c) - missing - left - right - gap
                 size = column.thumb
                 while (room - theme.THUMB[size][0] < theme.TABLE_WORDS_MIN
                        and size in theme.THUMB_NARROWER):
@@ -1750,7 +1969,9 @@ class Table(QTableView):
 
     def _model_reset(self) -> None:
         self._hover = -1
-        self._hot_button = self._pressed_button = None
+        self._set_hot_button(None)
+        self._pressed_button = None
+        self._marks.stop()
         self._rows_for_key = {}
         self._resize_rows()
         self.horizontalHeader().viewport().update()
@@ -1818,7 +2039,7 @@ class Table(QTableView):
             return
         if model.columns[column].natural:
             # the order the rows came in: back to it, whatever was sorted
-            if model.sort_column() >= 0:
+            if model.sort_column() >= 0 or model.mark_order() is not None:
                 self.sort_by(-1)
             return
         if model.sort_column() == column:
@@ -1830,17 +2051,32 @@ class Table(QTableView):
 
     def sort_by(self, column: int, order=Qt.AscendingOrder) -> None:
         """Sort, keeping the same items selected and the current one current."""
+        self._resort(lambda: self.model().sort(column, order))
+        self.sort_changed.emit(column, order)
+
+    def sort_by_mark(self, order=Qt.AscendingOrder) -> None:
+        """Favorites first (Ascending) or last, the selection kept as by `sort_by`."""
+        self._resort(lambda: self.model().sort_by_mark(order))
+        self.sort_changed.emit(-1, order)
+
+    def resort(self) -> None:
+        """`TableModel.resort`, the selection and the place in the table kept."""
+        bar = self.verticalScrollBar()
+        place = bar.value()
+        self._resort(self.model().resort)
+        bar.setValue(place)
+
+    def _resort(self, sort: Callable[[], None]) -> None:
         model: TableModel = self.model()
         chosen = [model.item_index(i.row()) for i in self.selectionModel().selectedRows()]
         current = model.item_index(self.currentIndex().row())
-        model.sort(column, order)
+        sort()
         self.select_items(chosen)
         if current >= 0:
             row = model.row_of_item(current)
             if row >= 0:
                 self.selectionModel().setCurrentIndex(model.index(row, 0),
                                                       QItemSelectionModel.NoUpdate)
-        self.sort_changed.emit(column, order)
 
     def select_items(self, indices: Iterable[int]) -> None:
         """Select the rows showing these items (by their index in the model)."""
@@ -1907,7 +2143,7 @@ class Table(QTableView):
 
     def _animates(self) -> bool:
         window = self.window()
-        return (animations.ENABLED and self.isEnabled() and self.isVisible()
+        return (animations.ENABLED and not self._still and self.isEnabled() and self.isVisible()
                 and not (window is not None and window.isMinimized()))
 
     def _play_visible(self) -> None:
@@ -1929,6 +2165,12 @@ class Table(QTableView):
         for key in wanted:
             if key not in self._players:
                 self._start_player(key)
+
+    def hold_still(self, still: bool) -> None:
+        """Play no previews while the page's own work needs the disk; the rows stay usable."""
+        if still != self._still:
+            self._still = still
+            self._play_visible()
 
     def stop_players(self) -> None:
         for key in list(self._players):
@@ -2079,12 +2321,13 @@ class Table(QTableView):
     def hideEvent(self, event) -> None:         # noqa: N802 - Qt's name
         super().hideEvent(event)
         self.stop_players()
+        self._marks.stop()
 
     # -- buttons in cells
 
     def _under(self, pos) -> tuple[int, int, object, QRectF] | None:
-        """The button under a viewport point: (row, column, the ButtonCell or
-        the ButtonsCell's CellButton, its box), or None."""
+        """The button under a viewport point: (row, column, the ButtonCell, the
+        ButtonsCell's CellButton or a MarkCell's heart as one, its box), or None."""
         model = self.model()
         point = QPointF(pos)
         row = self.rowAt(round(point.y()))
@@ -2106,6 +2349,12 @@ class Table(QTableView):
                                                                 middle, align):
                     if box.contains(point):
                         return row, c, button, box
+            elif isinstance(value, MarkCell):
+                box = self.mark_box(c, middle)
+                if box.contains(point):
+                    return row, c, CellButton(marks.KEY, "heart",
+                                              value.mark_tip or marks.tip(value.mark),
+                                              enabled=value.mark != "unknown"), box
         return None
 
     def _spot_at(self, pos) -> tuple[int, int, str | None] | None:
@@ -2157,6 +2406,64 @@ class Table(QTableView):
         if self._hot_button == here:
             return "hover", None
         return "default", None if row == self._hover else "text.lo"
+
+    # -- a MarkCell's heart
+
+    def cell_span(self, c: int) -> tuple[float, float]:
+        """A column's (left, width) with the padding round its content included."""
+        left, width = self.column_spans()[c]
+        before, after = self._pads(c, len(self.model().columns) - 1)
+        return left - before, before + width + after
+
+    def mark_left(self, c: int) -> float:
+        left = self.column_spans()[c][0]
+        thumb = self.thumb_size(self.model().columns[c])
+        return left + theme.THUMB[thumb][0] + theme.MARK_GAP[0] if thumb else left
+
+    def mark_box(self, c: int, middle: float) -> QRectF:
+        """Where the heart is in a row of column `c` whose middle is at `middle`."""
+        return QRectF(self.mark_left(c), middle - theme.MARK / 2, theme.MARK, theme.MARK)
+
+    def mark_look(self, row: int, column: int) -> str:
+        here = (row, column, marks.KEY)
+        if not self._enabled or here not in (self._hot_button, self._pressed_button):
+            return "default"
+        return "pressed" if self._hot_button == self._pressed_button else "hover"
+
+    def play_mark(self, row: int, how: str) -> None:
+        """Play a change of a row's heart: `add`, `remove`, or `refused` for one
+        Steam did not keep. `row` is the view's, as `action_clicked` gives it; the
+        model already says the new state. Instant with motion off."""
+        self._marks.play(row, how)
+
+    def mark_change(self, row: int) -> tuple[str, float] | None:
+        """(how, ms since it began) while a row's heart plays, else None."""
+        return self._marks.at(row)
+
+    def _mark_column(self, row: int) -> int:
+        model = self.model()
+        item = model.item_at(row) if isinstance(model, TableModel) else None
+        if item is None:
+            return -1
+        return next((c for c in range(len(model.columns))
+                     if isinstance(model.cell(item, c), MarkCell)), -1)
+
+    def _update_mark(self, row: int) -> bool:
+        """Repaint the cell of a row's heart; False when it is not on screen."""
+        c = self._mark_column(row)
+        if c < 0:
+            return False
+        left, width = self.cell_span(c)
+        seen = QRectF(left, self.rowViewportPosition(row), width, self.rowHeight(row)) \
+            .toAlignedRect().intersected(self.viewport().rect())
+        self.viewport().update(seen)
+        return not seen.isEmpty()
+
+    def _press_current_mark(self) -> None:
+        row = self.currentIndex().row()
+        c = self._mark_column(row)
+        if c >= 0 and self.model().cell(self.model().item_at(row), c).mark != "unknown":
+            self.action_clicked.emit(row, c, marks.KEY)
 
     def _set_hot_button(self, hot: tuple[int, int, str | None] | None) -> None:
         if hot != self._hot_button:
@@ -2258,9 +2565,17 @@ class Table(QTableView):
         super().mouseDoubleClickEvent(event)
 
     def _press_button(self, event) -> bool:
-        hit = self._spot_at(event.position()) if event.button() == Qt.LeftButton else None
-        if hit is None:
+        if event.button() != Qt.LeftButton:
             return False
+        hit = self._spot_at(event.position())
+        if hit is None:
+            under = self._under(event.position())
+            if under is None or not isinstance(under[2], CellButton) or under[2].key != marks.KEY:
+                return False
+            # An unknown heart takes no click, and the row must not take it instead.
+            self._pressed_button = (under[0], under[1], "")
+            event.accept()
+            return True
         self._pressed_button = self._hot_button = hit
         self._update_row(hit[0])
         event.accept()
@@ -2317,11 +2632,12 @@ class Table(QTableView):
         model = self.model()
         if not isinstance(model, TableModel):
             return
-        painter = QPainter(self.viewport())
         area = event.rect()
         first = self.rowAt(area.top())
         if first < 0:
+            paint_empty(self)
             return
+        painter = QPainter(self.viewport())
         last = self.rowAt(area.bottom())
         if last < 0:
             last = model.rowCount() - 1

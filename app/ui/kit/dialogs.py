@@ -462,6 +462,7 @@ class _Steps(QWidget):
         column.setContentsMargins(pad_h, pad_v, pad_h, pad_v)
         column.setSpacing(theme.DIALOG_STEP_GAP)
         self.titles: list[str] = []
+        self.captions: list[QWidget | None] = []
         for n, step in enumerate(steps, start=1):
             title, caption = (step, "") if isinstance(step, str) else (step[0], step[1] if len(step) > 1 else "")
             row = QHBoxLayout()
@@ -474,6 +475,7 @@ class _Steps(QWidget):
             name = label(title, "type.label", "body")
             name.setWordWrap(True)
             words.addWidget(name)
+            note = None
             if caption:
                 note = label(caption, "type.monoXs", "lo")
                 note.setWordWrap(True)
@@ -481,6 +483,7 @@ class _Steps(QWidget):
             row.addLayout(words, 1)
             column.addLayout(row)
             self.titles.append(title)
+            self.captions.append(note)
 
     def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
         paint_well(QPainter(self), self)
@@ -842,6 +845,11 @@ class ConfirmDialog(OverlayDialog):
 
     def step_titles(self) -> list[str]:
         return list(self._steps.titles) if self._steps is not None else []
+
+    def step_caption(self, i: int):
+        """The label under a step that has a caption, whose words can change
+        while the question is open."""
+        return self._steps.captions[i]
 
     def summary_text(self) -> str:
         return self.footer.summary.text()

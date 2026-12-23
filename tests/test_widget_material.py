@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 os.environ["WALLPAPER_TOOLKIT_DATA"] = tempfile.mkdtemp()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PySide6.QtWidgets import QApplication
-from app import desktop_widget as drawing, theme
+from app import desktop_widget as drawing, theme, widget_glass as glass
 from app.settings import Settings
 from app.engines.wallpaper_timer import Countdown
 
@@ -58,7 +58,7 @@ for mode, design in (("compact", "rectangles"), ("compact", "rings"), ("expanded
 widget._set_option("mode", "compact")
 widget._set_option("design", "rectangles")
 image = widget.grab().toImage()
-_back, front = drawing._rectangle_rects(144)
+_back, front = glass.lenses(144)
 below = [image.pixelColor(round(front.center().x()), round(front.bottom()) + offset) for offset in (2, 3, 4)]
 check("the front lens casts a soft dark shadow below it",
       all(0 < colour.alpha() < 110 for colour in below) and all(colour.lightness() < 40 for colour in below))

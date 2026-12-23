@@ -1,5 +1,5 @@
 """Buttons: AccentButton, SecondaryButton, DangerButton, GhostButton, IconButton,
-LinkButton.
+LinkButton, FavoritesButton.
 
 Each variant's five states are the design system's Buttons section, value for
 value. Buttons are painted rather than left to the stylesheet for three things
@@ -17,6 +17,7 @@ ring only when the keyboard brought focus there.
   it does in a tool tip, which it requires.
 - LinkButton: an action written as a link, for a toast, the status line or a
   line inside a list. Never a dialog's default.
+- FavoritesButton: a table's "favorites only", on or off.
 
 A text button can lead with an icon (`icon="folder"`) and end with a key cap
 (`key="Ctrl+V"`). Sizes: "sm" for inline actions in a card header, "md" (the
@@ -28,7 +29,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QMargins, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QPushButton, QSizePolicy, QStyle, QToolButton, QWidget,
 )
@@ -71,6 +72,19 @@ LOOKS: dict[str, dict[str, tuple[str | None, str | None, str]]] = {
         "pressed": ("surface.washPress", "border.strong", "text.body"),
         "disabled": ("surface.washDisabled", "border.control", "text.disabled"),
     },
+    # FavoritesButton, off and on
+    "favorites": {
+        "default": ("surface.wash", "border.control", "text.mid"),
+        "hover": ("surface.washHover", "border.strong", "text.hi"),
+        "pressed": ("surface.washPress", "border.strong", "text.mid"),
+        "disabled": ("surface.washDisabled", "border.control", "text.disabled"),
+    },
+    "favoritesOn": {
+        "default": ("favorite.soft", "favorite.line", "favorite.name"),
+        "hover": ("favorite.light/.24", "favorite.line", "favorite.name"),
+        "pressed": ("favorite.light/.1", "favorite.line", "favorite.name"),
+        "disabled": ("surface.washDisabled", "border.control", "text.disabled"),
+    },
     # IconButton; disabled is the default look at 40 %
     "icon": {
         "default": (None, None, "text.mid"),
@@ -80,7 +94,7 @@ LOOKS: dict[str, dict[str, tuple[str | None, str | None, str]]] = {
     },
 }
 RAISED = ("accent", "secondary", "danger")      # sheen and elev.1 at rest
-EDGED = ("secondary", "outlined")               # their edge turns border.focus with the ring
+EDGED = ("secondary", "outlined", "favorites", "favoritesOn")   # their edge turns border.focus with the ring
 
 
 def _plain(text: str) -> str:
@@ -224,7 +238,7 @@ class _TextButton(_Painted, QPushButton):
         x = (self.width() - self._content_width()) / 2
         middle = self.height() / 2
         if self._icon:
-            glyph = icons.pixmap(self._icon, colour, s.icon, self.devicePixelRatioF())
+            glyph = icons.pixmap(self._icon, self._icon_ink(colour), s.icon, self.devicePixelRatioF())
             painter.drawPixmap(QPointF(x, middle - s.icon / 2), glyph)
             x += s.icon + s.gap
         if self.text():
@@ -238,6 +252,13 @@ class _TextButton(_Painted, QPushButton):
             x += width + s.gap
         if self._key:
             self._paint_key(painter, x, middle)
+        self._paint_after(painter, x, colour)
+
+    def _icon_ink(self, ink: QColor) -> QColor:
+        return ink
+
+    def _paint_after(self, painter: QPainter, x: float, ink: QColor) -> None:
+        """What a kind of button draws after its words."""
 
     def _paint_key(self, painter: QPainter, x: float, middle: float) -> None:
         """`Ctrl+V` in a small cap: mono, text.lo, a hairline edge, r.sm."""
@@ -392,6 +413,48 @@ class GhostButton(_TextButton):
     @property
     def outlined(self) -> bool:
         return self._variant == "outlined"
+
+
+class FavoritesButton(_TextButton):
+    """Shows favorites only while it is on: a toggle with the heart, full when on,
+    and how many there are after the word (`set_note`)."""
+
+    _variant = "favorites"
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("Favorites", parent, icon="heart")
+        self._note = ""
+        self.setCheckable(True)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.toggled.connect(self._switched)
+
+    def _switched(self, on: bool) -> None:
+        self._variant = "favoritesOn" if on else "favorites"
+        self.set_icon("heartFull" if on else "heart")
+        self.state_changed()
+
+    def note(self) -> str:
+        return self._note
+
+    def set_note(self, text: str) -> None:
+        if text != self._note:
+            self._note = text
+            self.setAccessibleDescription(text)
+            self.updateGeometry()
+            self.update()
+
+    def _content_width(self) -> float:
+        note = QFontMetricsF(theme.font("type.monoSm")).horizontalAdvance(self._note)
+        return super()._content_width() + (self._size.gap + note if note else 0)
+
+    def _icon_ink(self, ink: QColor) -> QColor:
+        return token("favorite") if self.isChecked() and self.isEnabled() else ink
+
+    def _paint_after(self, painter: QPainter, x: float, ink: QColor) -> None:
+        painter.setFont(theme.font("type.monoSm"))
+        painter.setPen(ink if self.isChecked() or not self.isEnabled() else token("text.lo"))
+        words = self._metrics()             # on the line the word stands on
+        painter.drawText(QPointF(x, (self.height() + words.ascent() - words.descent()) / 2), self._note)
 
 
 class LinkButton(Interactive, Caster, QAbstractButton):

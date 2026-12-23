@@ -24,7 +24,10 @@ Where the numbers come from:
   each wallpaper's project.json, Review's Steam cache and the authors
   database (`engines/wallpaper_meta`), read off the GUI thread too, and kept.
 
-The Multiplier select changes the quota for future selections; Remaining
+A wallpaper's heart says whether it is a favorite and changes that; **Favorites**
+beside the filter leaves only those (`pages/favorites_ui`). The folder's path
+decides whose mark it is: Steam's for a Workshop folder, the Toolkit's own for
+any other. The Multiplier select changes the quota for future selections; Remaining
 counts the unused selections in this quota cycle. Each row ends with three
 glyph buttons. **Put on screen** shows the row on the table's monitor at once
 (`engines/player`); the monitor keeps its playlist. **Mark [protected]** renames a folder that sits directly
@@ -91,6 +94,7 @@ from ..ui.kit import (
 from ..ui.kit.base import set_tone
 from ..ui.kit.cards import qualified_html
 from .base import Page, SideScroll
+from .favorites_ui import FavoriteMarks, FavoritesModel, FixtureFavorites
 from .folder_actions import (
     DELETE, delete_dialog, delete_tip, deleted_words,
 )
@@ -566,7 +570,7 @@ def protect_dialog(old: str, new: str, parent: QWidget | None) -> ConfirmDialog:
 COLUMNS = (
     Column("#", theme.TRACKER_COLUMNS["number"], "right", mono=True, tone="text.lo",
            natural=True),
-    Column("Wallpaper", None, thumb="row", min_width=200),
+    Column("Wallpaper", None, thumb="row", min_width=theme.WALLPAPER_NAME_MIN, mark=True),
     Column("Type", theme.TRACKER_COLUMNS["type"], font="type.monoXs", tone="text.lo"),
     Column("Size", theme.TRACKER_COLUMNS["size"], "right", mono=True, tone="text.mid"),
     Column("Shown", theme.TRACKER_COLUMNS["shown"], "right", mono=True, tone="text.mid"),
@@ -585,7 +589,7 @@ GROUPS = (Group(SHOWN, "Already shown this cycle"), Group(QUEUE, "Queue"))
 VIEWS = ("table", "grid")
 
 
-class PlaylistModel(TableModel):
+class PlaylistModel(FavoritesModel):
     """The playlist's rows under their two groups."""
 
     multiplier_edited = Signal(str, int)
@@ -616,13 +620,12 @@ class PlaylistModel(TableModel):
             n = row.queue if row.queue is not None else row.number
             return f"{n:0{self._digits}d}"
         if column == 1:
-            return Cell(row.title, "text.hi" if row.on_screen
-                        else "text.mid" if row.group == SHOWN else None,
-                        sub=STALE_NOTE if row.stale else "", sub_tone="warn")
+            return self.mark_cell(row, row.title, "text.hi" if row.on_screen
+                                  else "text.mid" if row.group == SHOWN else None,
+                                  sub=STALE_NOTE if row.stale else "", sub_tone="warn")
         if column == ACTIONS:
-            key = folder_key(row.folder)
-            rest = action_cell(row, self.protect_state(row), key in self.renaming,
-                               key in self.deleting)
+            rest = action_cell(row, self.protect_state(row), folder_key(row.folder) in self.renaming,
+                               self.is_deleting(row))
             return ButtonsCell((pick_button(row, self.monitor, self.running), *rest.buttons))
         if column == TYPE:
             return row.kind
@@ -632,6 +635,8 @@ class PlaylistModel(TableModel):
             return TagsCell(row.tags) if row.tags else fmt.DASH
         if column == 7:
             return row.age or fmt.DASH
+        if column in (MULTIPLIER, REMAINING) and not self.quota_name(row):
+            return fmt.DASH
         if column == MULTIPLIER:
             name = self.quota_name(row)
             return multiplier_cell(self.quota, name,
@@ -659,15 +664,20 @@ class PlaylistModel(TableModel):
         if column == SHOWN_FOR:
             return row.shown_for
         if column in (MULTIPLIER, REMAINING):
-            if self.quota is None:
-                return 1 if column == MULTIPLIER else 0
             name = self.quota_name(row)
+            if self.quota is None or not name:
+                return 1 if column == MULTIPLIER else 0
             return self.quota.multiplier(name) if column == MULTIPLIER else self.quota.remaining(name)
         return super().sort_key(row, column)
 
+    def is_deleting(self, row: PlaylistRow) -> bool:
+        return bool(self.deleting) and folder_key(row.folder) in self.deleting
+
     @staticmethod
     def quota_name(row: PlaylistRow) -> str:
-        return os.path.basename(os.path.normpath(row.folder))
+        """The folder's name; "" for a row that has no folder."""
+        name = os.path.basename(os.path.normpath(row.folder))
+        return "" if name == "." else name
 
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.EditRole or index.column() != MULTIPLIER \
@@ -1065,7 +1075,8 @@ class TrackerPage(Page):
     def __init__(self, feed=None, services=None, parent: QWidget | None = None, *,
                  settings=None, config=None, now=None, make_timer: Callable = page_timer,
                  meta: MetaCache | None = None, load: Callable = load_cycle,
-                 measure: Callable[[str], int] = measure_folder, multipliers=None):
+                 measure: Callable[[str], int] = measure_folder, multipliers=None,
+                 favorites=None):
         super().__init__(parent)
         self._feed = feed
         self._services = services
@@ -1104,8 +1115,11 @@ class TrackerPage(Page):
         self._offload = _Offload(self)
         self.multiplier_edits = MultiplierEdits(multipliers, self._offload, self._say, self)
         self.multiplier_edits.changed.connect(self.multiplier_changed.emit)
+        self.favorites = FavoriteMarks(favorites, self)
 
         self._build()
+        self.favorites.settled.connect(self._favorites_settled)
+        self.favorites.button.toggled.connect(self._refilter)
         self.model.multiplier_edited.connect(self.multiplier_edits.set)
         self.multiplier_edits.updated.connect(self._quota_updated)
 
@@ -1177,9 +1191,9 @@ class TrackerPage(Page):
         column.setSpacing(0)
         bar = TableBar()
         self.filter = TextInput(placeholder="Filter by title…", search=True)
-        self.filter.setFixedWidth(theme.TRACKER_FILTER)
+        self.filter.setMaximumWidth(theme.TRACKER_FILTER)
         self.filter.setAccessibleName("Filter by title")
-        self.filter.textChanged.connect(self._apply_filter)
+        self.filter.textChanged.connect(self._refilter)
         self.jump = SegmentedControl(("Shown", "Queue"))
         self.jump.setAccessibleName("Go to")
         self.jump.changed.connect(self._jump_to)
@@ -1187,8 +1201,9 @@ class TrackerPage(Page):
         self.view.setAccessibleName("Show the playlist as a table or a grid")
         self.reload = IconButton("refresh", "Read the titles and authors again")
         self.reload.clicked.connect(self.read_again)
-        for widget in (self.filter, self.jump):
+        for widget in (self.filter, self.favorites.button, self.jump):
             bar.add(widget)
+        bar.row.setStretchFactor(self.filter, 100)      # the first to give way in a narrow window
         bar.add_stretch()
         bar.add(self.view)
         bar.add(self.reload)
@@ -1212,6 +1227,8 @@ class TrackerPage(Page):
         self.grid.setModel(self.model)
         self.grid.item_clicked.connect(self._row_clicked)
         self.grid.verticalScrollBar().valueChanged.connect(self._follow_scroll)
+        for view in (self.table, self.grid):
+            self.favorites.attach(self.model, view)
         self.views = QStackedWidget()
         self.views.addWidget(self.table)
         self.views.addWidget(self.grid)
@@ -1399,6 +1416,7 @@ class TrackerPage(Page):
         self._on_screen = True
         if self._settings is not None:
             self._settings.reload_if_changed()
+        self.favorites.shown()
         self._follow_destination()
         self.countdowns.start()
         self._read_flag()
@@ -1459,6 +1477,8 @@ class TrackerPage(Page):
     def _count_footer(self) -> None:
         """"201 wallpapers": the playlist the table shows, deleted ones not
         counted — and whose, when it is not the leading monitor's."""
+        self.favorites.show_count(self.model)
+        self.favorites.explain_empty(self.model, self._filtering(), "No wallpaper matches this filter.")
         monitor = self._list_monitor or self.table_monitor()
         p = next((r for r in self._results if r.monitor == monitor), None)
         if p is None:
@@ -1622,15 +1642,15 @@ class TrackerPage(Page):
         self.model.quota = usage
         self.model.quota_ready = self.multiplier_edits.ready
         self.model.multiplier_pending = self.multiplier_edits.pending
-        if self.model.sort_column() in (MULTIPLIER, REMAINING):
-            self.table.sort_by(self.model.sort_column(), self.model.sort_order())
+        if self.model.sorted_within() in (MULTIPLIER, REMAINING):
+            self._resort()
         else:
             self._repaint()
 
     def _show_rows(self, monitor: str, rows: list[PlaylistRow], in_order: bool,
                    now: datetime) -> None:
         same = monitor == self._list_monitor
-        scroll = self.table.verticalScrollBar().value() if same else 0
+        places = self._places() if same else (0, None)
         self._list_monitor = monitor
         if self._deleted:
             rows = [row for row in rows if folder_key(row.folder) not in self._deleted]
@@ -1641,7 +1661,7 @@ class TrackerPage(Page):
         self.model.destination = self._destination()
         self.model.set_playlist(rows, in_order, now)
         self._apply_filter()
-        self.table.verticalScrollBar().setValue(scroll)
+        self._go_to(places)
         self._count_footer()
         self._follow_scroll()
 
@@ -1655,7 +1675,7 @@ class TrackerPage(Page):
         for row in self.model.items():
             changed |= row.describe(found.get(row.item))
         if changed:
-            if self._filtering() or self.model.sort_column() >= 0:
+            if self._filtering() or self.model.sorted_within() >= 0:
                 self._apply_filter()
             else:
                 self._repaint()
@@ -1668,7 +1688,7 @@ class TrackerPage(Page):
                 row.size = size
                 changed = True
         if changed:
-            if self.model.sort_column() == SIZE:
+            if self.model.sorted_within() == SIZE:
                 self._apply_filter()
             else:
                 self._repaint()
@@ -1676,15 +1696,45 @@ class TrackerPage(Page):
     def _filtering(self) -> bool:
         return bool(self.filter.text().strip())
 
-    def _apply_filter(self, *_args) -> None:
-        text = self.filter.text()
-        scroll = self.table.verticalScrollBar().value()
-        if text.strip():
-            self.model.set_filter(lambda row: row_matches(row, text))
+    def _refilter(self, *_args) -> None:
+        """The filter's words, or Favorites, were changed by the user."""
+        self.favorites.show_only(self.favorites.button.isChecked())
+        self.model.release()
+        self._apply_filter()
+        self._count_footer()
+
+    def _favorites_settled(self) -> None:
+        if self.model.filter_outdated():
+            self._resort()
+        self._count_footer()
+
+    def _resort(self) -> None:
+        """The same filter and sort, by what the rows say now."""
+        if self.grid_shown():
+            self._apply_filter()
         else:
-            self.model.set_filter(None)
+            self.table.resort()
+
+    def _apply_filter(self) -> None:
+        text = self.filter.text()
+        places = self._places()
+        self.model.set_filter(self.model.among_favorites(
+            (lambda row: row_matches(row, text)) if text.strip() else None))
         self._select_on_screen()
-        self.table.verticalScrollBar().setValue(scroll)
+        self._go_to(places)
+
+    def _places(self) -> tuple[int, int]:
+        """How far the table and the grid are scrolled."""
+        return self.table.verticalScrollBar().value(), self.grid.verticalScrollBar().value()
+
+    def _go_to(self, places: tuple[int, int | None]) -> None:
+        """Scroll to `places`; the grid to the wallpaper on screen for None."""
+        self.table.verticalScrollBar().setValue(places[0])
+        if self.grid_shown():
+            self.grid.doItemsLayout()       # after a reset it has nowhere to scroll to until laid out
+            self.grid.verticalScrollBar().setValue(places[1] or 0)
+            if places[1] is None:
+                self.grid.scrollTo(self.grid.currentIndex())
 
     def _select_on_screen(self) -> None:
         index = next((i for i, row in enumerate(self.model.items()) if row.on_screen), -1)
@@ -1900,9 +1950,10 @@ class TrackerPage(Page):
     # -- what the buttons do
 
     def refresh(self) -> None:
-        """Look at Wallpaper Engine now, and read the list again."""
+        """Look at Wallpaper Engine now, and read the list and Steam's favorites again."""
         if self._fixture is not None:
             return
+        self.favorites.refresh()
         if self._feed is not None:
             self._feed.refresh()
         self._list_dirty = True
@@ -2188,6 +2239,7 @@ class TrackerPage(Page):
                 (1, 2, 5, 20)[row.number % 4]) for row in rows},
             {self.model.quota_name(row): 1 for row in rows})
         self.model.quota_ready = False
+        self.favorites.use(FixtureFavorites(row.folder for row in rows[::data["favorites_every"]]))
         self._show_rows(monitor, rows, in_order, now)
 
 

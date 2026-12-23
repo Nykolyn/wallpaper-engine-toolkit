@@ -16,13 +16,13 @@ monitors and the newest log lines](docs/images/overview.png)
 
 | Page | What it does |
 |---|---|
-| **[Rotator](docs/rotator.md)** | Selects distinct wallpapers by their remaining multiplier quotas, moves them between a reserve and `myprojects`, and rebuilds Wallpaper Engine's playlist. |
-| **[Tracker](docs/tracker.md)** | Reports how far Wallpaper Engine has got through the active playlist — `112/208` — and lets you edit Multiplier while seeing the reserve-cycle Remaining quota. |
+| **[Rotator](docs/rotator.md)** | Selects distinct wallpapers by their remaining multiplier quotas, moves them between a reserve and `myprojects`, and rebuilds Wallpaper Engine's playlist. Each batch keeps a share for your favorites and for those with a Multiplier. |
+| **[Tracker](docs/tracker.md)** | Reports how far Wallpaper Engine has got through the active playlist — `112/208` — and lets you edit Multiplier while seeing the reserve-cycle Remaining quota. A heart shows and changes each wallpaper's favorite: Steam's own for a Workshop wallpaper, the Toolkit's for a local copy. |
 | **[Review](docs/review.md)** | Groups the week's new wallpapers by author, says what each has published since you last looked, and opens a gallery to subscribe from. |
 | **[Creator](docs/creator.md)** | Turns video clips into Wallpaper Engine projects, rendering each preview from the video itself. |
 | **[Cleaner](docs/cleaner.md)** | Finds downloaded Workshop wallpapers whose Steam records are unavailable; opens their folders, recycles them or keeps verified copies in the reserve. |
 | **[To reserve](docs/reserve.md)** | Copies subscribed wallpapers missing from both the reserve and current wallpapers folder, with selection, author names, sizes and progress. |
-| **[Widget](docs/widget.md)** | Customizable desktop widgets for each monitor, with two countdown rings and current wallpaper details. |
+| **[Widget](docs/widget.md)** | Customizable desktop widgets for each monitor, with the countdown, playlist progress, current wallpaper details and its favorite's heart. |
 | **[Settings](docs/settings.md)** | The folders, Wallpaper Engine's settings file, counting in the background, the Steam key. |
 
 **[Full documentation →](docs/)**
@@ -82,8 +82,10 @@ rotation rebuilding its playlist closes it, rewrites that playlist in `config.js
 `bin/playliststate.bin`, and starts it again — with both files copied aside
 beforehand, and a checkbox to turn it off. The Tracker reads
 `config.json` and the two state files in `bin/`, and its memory probe is opened
-read-only. Rotation moves your folders between your own directories. The one action that reaches outside the machine is subscribing to a
-workshop item, which is a deliberate click.
+read-only. Rotation moves your folders between your own directories. Three
+actions change something outside the machine, in your Steam account, and each is
+a deliberate click: subscribing to a workshop item, unsubscribing from one, and
+the heart of a Workshop wallpaper, which changes your favorite in Steam.
 
 Nothing writes to the authors database without showing you the change first,
 as a line of English, and backing the whole database up after.

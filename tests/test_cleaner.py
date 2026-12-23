@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -27,13 +28,16 @@ from PySide6.QtWidgets import QApplication
 from app import animations, services, theme
 from app.engines import unavailable as engine
 from app.engines import file_copy
+from app.engines.favorites import NOT_CARRIED, OLD_MARK, FavoritesStore, Kept
 from app.engines import outside_playlists as outside
 from app.engines.steam_api import ItemDetails, SteamClient, SteamError, ITEM_CACHE
 from app.engines.rotator.config import Config
 from app.engines.wallpaper_delete import Deleted
 from app.main_window import MainWindow
 from app.pages.cleaner import CleanerPage
+from app.services import snapshot as snapshot_module
 from app.settings import Settings
+from fake_favorites import FakeFavorites
 
 qt = QApplication(sys.argv)
 
@@ -58,6 +62,7 @@ def per_folder(target, attribute=None, **mock_args):
         yield mock
 theme.apply(qt)
 animations.ENABLED = False
+snapshot_module.compute = lambda keys, data_dir: {}     # count nothing on this machine
 
 
 def wait_for(condition, seconds=5):
@@ -198,6 +203,84 @@ class CleanerTests(unittest.TestCase):
         self.assertEqual(asked, [["1001", "1002"]])
         self.assertEqual([Path(r).name for r in results[:2]], ["1001", "1002"])
         self.assertIsInstance(results[2], Exception)
+
+    def test_move_carries_the_favorite_of_what_reached_the_reserve(self):
+        store, reserve = FavoritesStore(self.root / "favorites.sqlite"), self.root / "reserve"
+        folders = [str(self.folder), *(str(wallpaper(self.root, item)) for item in ("1002", "1003", "1004"))]
+        store.replace_steam({"1001", "1002"}, 1.0)
+        store.set_local("1003", True)           # an old copy's, long gone
+        def unsubscribe_many(ids):
+            self.assertEqual(store.snapshot().local, {"1003"}, "written before the wallpaper was there")
+            return {item: item != "1002" for item in ids}
+        marks = dict(zip(folders, (True, True, False, None)))
+        current = self.root / "myprojects"
+        current.mkdir()
+        results = engine.move_many(folders, str(reserve), unsubscribe_many=unsubscribe_many,
+                                   favorites=marks, current=str(current), store=store)
+        self.assertRegex(str(results[1]), "put back")
+        self.assertEqual([r.note for r in results if isinstance(r, str)], ["", "", NOT_CARRIED])
+        seen = store.snapshot()
+        self.assertEqual(seen.local, {"1001"}, "the one put back carries nothing")
+        self.assertEqual(seen.steam, {"1001", "1002"}, "Steam's own favorites changed")
+
+    def test_move_leaves_the_favorite_of_a_copy_in_use(self):
+        store, current = FavoritesStore(self.root / "favorites.sqlite"), self.root / "myprojects"
+        folders = [str(self.folder), *(str(wallpaper(self.root, item)) for item in ("1002", "1003"))]
+        for name in ("1001", "[protected] 1002"):
+            (current / name).mkdir(parents=True)
+        store.carry_many({item: True for item in ("1001", "1002", "1003")})
+        results = engine.move_many(folders, str(self.root / "reserve"), unsubscribe_many=self.steam(),
+                                   favorites=dict.fromkeys(folders, False), current=str(current), store=store)
+        self.assertEqual([r.note for r in results], ["", "", ""])
+        self.assertEqual(store.snapshot().local, {"1001", "1002"})
+
+    def test_a_locked_favorites_file_never_holds_up_the_folders(self):
+        store = FavoritesStore(self.root / "favorites.sqlite")
+        store.carry_many({"1003": True})
+        store.wait = .3
+        reserve, current = self.root / "reserve", self.root / "myprojects"
+        current.mkdir()
+        items = ("1001", "1002", "1003", "1004")
+        folders = [str(self.folder), *(str(wallpaper(self.root, item)) for item in items[1:])]
+        marks, tries, write = dict(zip(folders, (True, True, False, False))), [], store.carry_many
+        def carry_many(*args, **options):
+            tries.append([(reserve / item).is_dir() for item in items])
+            return write(*args, **options)
+        held = sqlite3.connect(store.path, isolation_level=None)
+        self.addCleanup(held.close)
+        held.execute("BEGIN IMMEDIATE")
+        began = time.monotonic()
+        with patch.object(store, "carry_many", side_effect=carry_many):
+            results = engine.move_many(folders, str(reserve), unsubscribe_many=self.steam(),
+                                       favorites=marks, current=str(current), store=store)
+        self.assertEqual(tries, [[True] * 4], "one try, with every folder in the reserve")
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual([r.note for r in results], [NOT_CARRIED, NOT_CARRIED, OLD_MARK, ""])
+        self.assertEqual(list(self.root.glob(".toolkit-reserve-*")), [])
+
+    def test_move_to_another_drive_carries_before_the_source_goes(self):
+        store, seen = FavoritesStore(self.root / "favorites.sqlite"), []
+        def recycle(source):
+            seen.append(store.snapshot().local)
+            shutil.rmtree(source)
+            return True
+        with self.other_drive():
+            engine.move_many([str(self.folder)], str(self.root / "reserve"), unsubscribe_many=self.steam(),
+                             recycle=recycle, favorites={str(self.folder): True}, store=store)
+        self.assertEqual(seen, [{"1001"}])
+
+    def test_a_favorite_that_cannot_be_written_does_not_fail_the_move(self):
+        (self.root / "broken.sqlite").write_bytes(b"not a database" * 100)
+        store = FavoritesStore(self.root / "broken.sqlite")
+        second = wallpaper(self.root, "1002")
+        moved, = engine.move_many([str(self.folder)], str(self.root / "reserve"), unsubscribe_many=self.steam(),
+                                  favorites={str(self.folder): True}, store=store)
+        self.assertTrue((Path(moved) / "video.mp4").is_file())
+        self.assertEqual(moved.note, NOT_CARRIED)
+        with self.other_drive():
+            kept, = engine.move_many([str(second)], str(self.root / "reserve"), store=store,
+                                     unsubscribe_many=self.steam(False), favorites={str(second): True})
+        self.assertRegex(str(kept), f"verified copy is kept.*{NOT_CARRIED}")
 
     def test_move_to_another_drive_verifies_copy_before_source_removal(self):
         reserve = self.root / "reserve"
@@ -402,6 +485,121 @@ class CleanerTests(unittest.TestCase):
         self.assertEqual(page.empty.title(), "Nothing to process")
         page.deleteLater()
         services.install(None)
+
+    def favorites_page(self, *items, on=(), **state):
+        """A page with a service in memory, listing `items` of the Workshop folder."""
+        svc = services.Services(data_dir=self.root / "data")
+        services.install(svc)
+        self.addCleanup(services.install, None)
+        service = FakeFavorites(on=[str(self.folder.parent / item) for item in on])
+        for name, value in state.items():
+            setattr(service, name, value)
+        page = CleanerPage(Settings({}), svc, Config(source=str(self.root / "reserve"), destination=""),
+                           favorites=service)
+        self.addCleanup(page.deleteLater)
+        rows = [engine.Wallpaper(str(self.folder.parent / item), "Garden " + item, size=300) for item in items]
+        page._scanned(engine.Scan(rows, {}, len(rows)))
+        return page, service, rows
+
+    def test_hearts_in_both_tabs(self):
+        page, service, rows = self.favorites_page("1001", "1002", "1003", on=["1002"])
+        page.resize(1100, 700)
+        page.show()
+        qt.processEvents()
+        table = page.table
+        def click(row):
+            middle = table.rowViewportPosition(row) + table.rowHeight(row) / 2
+            QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.mark_box(1, middle).center().toPoint())
+        for mode in ("unavailable", "outside"):
+            if mode == "outside":
+                with patch.object(outside, "scan", return_value=outside.OutsideScan(rows, {}, None)):
+                    page.tabs.set_current_index(1)
+                    self.assertTrue(wait_for(lambda: not page.scanning))
+            self.assertEqual([page.model.cell(r, 1).mark for r in rows], ["off", "on", "off"])
+            with patch("app.pages.cleaner.open_in_explorer") as explorer:
+                click(0)
+                explorer.assert_not_called()
+            self.assertIs(service.value(rows[0].folder), True)
+            table.setCurrentIndex(page.model.index(0, 1))
+            QTest.keyClick(table, Qt.Key_D, Qt.ControlModifier)
+            self.assertIs(service.value(rows[0].folder), False)
+            self.assertEqual(page.selected, set())
+            table.sort_by_mark(Qt.AscendingOrder)
+            self.assertEqual(page.model.item_at(0), rows[1])
+            page.model.sort(-1)
+
+    def test_check_again_reads_steams_list_and_the_startup_check_does_not(self):
+        page, service, _ = self.favorites_page("1001")
+        with patch.object(engine, "scan", return_value=engine.Scan([], {}, 1)):
+            page._startup_check()
+            self.assertTrue(wait_for(lambda: not page.scanning))
+            self.assertNotIn(("refresh", True), service.calls)
+            page.refresh.click()
+            self.assertTrue(wait_for(lambda: not page.scanning))
+        self.assertEqual(service.calls.count(("refresh", True)), 1)
+
+    def test_page_moves_with_the_marks_shown_and_says_which_were_not_known(self):
+        folders = [self.folder, wallpaper(self.root, "1002")]
+        page, service, rows = self.favorites_page("1001", "1002", on=["1001"], unread=True)
+        move = engine.move_many
+        def moving(folders, reserve, **options):
+            return move(folders, reserve, unsubscribe_many=self.steam(), **options)
+        with patch.object(page, "_answer", return_value=True), \
+             patch.object(engine, "move_many", side_effect=moving) as moved:
+            page.select_all()
+            self.assertTrue(page._selected_action("reserve"))
+            self.assertEqual(service.calls[-1], ("refresh", True))
+            self.assertEqual(page.services.jobs.running()[0].phase_text, "Reading Steam's favorites…")
+            self.assertFalse(wait_for(lambda: moved.called, .05))
+            service.unread = False
+            service.end_read()
+            self.assertTrue(wait_for(lambda: not page.acting))
+            self.assertEqual(page.messages[-1], ("ok", "2 of 2 wallpapers moved to reserve."))
+            self.assertEqual(service.calls[-1], ("poll",))
+            seen = FavoritesStore().snapshot()
+            self.assertEqual([seen.value(self.root / "reserve" / f.name) for f in folders], [True, False])
+            for items, words in ((("1003",), NOT_CARRIED), (("1004", "1005"), "2 without their favorite")):
+                for item in items:
+                    wallpaper(self.root, item)
+                page, service, rows = self.favorites_page(*items, unread=True)
+                with patch.object(page, "_answer", return_value=True):
+                    page.select_all()
+                    page._selected_action("reserve")
+                    service.end_read("Steam is not running")
+                    self.assertTrue(wait_for(lambda: not page.acting))
+                self.assertEqual(page.messages[-1][0], "warn")
+                self.assertIn(words, page.messages[-1][1])
+                self.assertEqual(page.model.rowCount(), 0)
+
+    def test_page_hands_over_the_current_folder_and_counts_old_marks_apart(self):
+        page, service, rows = self.favorites_page("1001", "1002", "1003")
+        page.config.destination = str(self.root / "myprojects")
+        def moving(folders, reserve, **options):
+            kept = [Kept(folder) for folder in folders]
+            kept[0].note, kept[1].note = NOT_CARRIED, OLD_MARK
+            return kept
+        with patch.object(page, "_answer", return_value=True), \
+             patch.object(engine, "move_many", side_effect=moving) as moved:
+            page.select_all()
+            page._selected_action("reserve")
+            self.assertTrue(wait_for(lambda: not page.acting))
+        self.assertEqual(moved.call_args.kwargs["current"], page.config.destination)
+        self.assertEqual(page.messages[-1], ("warn", "3 of 3 wallpapers moved to reserve. 1 without their "
+                                             "favorite, 1 may show an old favorite mark; see the Cleaner log."))
+
+    def test_the_heart_says_where_its_mark_is_kept(self):
+        page, service, rows = self.favorites_page("1001", "1002")
+        service.gone = {"1002"}
+        self.assertIn("saved in Steam", page.model.cell(rows[0], 1).mark_tip)
+        self.assertIn("kept by the Toolkit", page.model.cell(rows[1], 1).mark_tip)
+
+    def test_deleting_does_not_wait_for_steams_list(self):
+        page, service, rows = self.favorites_page("1001", unread=True)
+        with patch.object(page, "_answer", return_value=True), \
+             per_folder("app.pages.cleaner.delete_wallpapers", return_value=Deleted(rows[0].folder, "1001")):
+            self.assertTrue(page._action(0, 8, "delete"))
+            self.assertTrue(wait_for(lambda: not page.acting))
+        self.assertNotIn(("refresh", True), service.calls)
 
     def test_zero_results_hide_badge_in_live_page_and_fixtures(self):
         page = CleanerPage(Settings({}))

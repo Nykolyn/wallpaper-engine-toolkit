@@ -14,14 +14,17 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 scratch = tempfile.TemporaryDirectory(prefix="toolkit_widget_controls_")
 os.environ["WALLPAPER_TOOLKIT_DATA"] = str(Path(scratch.name) / "data")
 
-from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtCore import QObject, QPoint, Qt, Signal  # noqa: E402
+from PySide6.QtGui import QContextMenuEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QToolTip, QWidget  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from app import autostart, quit_request, widget_control, widget_options, widget_startup, window_instance  # noqa: E402
+from app.desktop_widget import DesktopWidget  # noqa: E402
 from app.pages.widget import WidgetPage  # noqa: E402
 from app.settings import Settings  # noqa: E402
 from app.ui.kit import Overline  # noqa: E402
@@ -470,6 +473,229 @@ with patch.object(widget_control, "set_visible", side_effect=AssertionError("liv
     check("visible refreshed toggles finish their checked animation",
           fixture.visible.knob_position == 1 and fixture.startup_toggle.knob_position == 1
           and store.save.call_count == saved)
+
+# ---- the heart: the pointer, the keyboard and the menu, on a real window --------------------
+
+
+class Hearts:
+    """A widget on screen whose hearts answer as the tray's service does."""
+
+    def __init__(self, mode="compact", design="rectangles", size=112, on=False, monitors=2, locked=False):
+        store = settings()
+        for key, value in dict(mode=mode, design=design, size=size, locked=locked).items():
+            widget_options.set_option(store, "default", key, value)
+        self.state = {f"X:/walls/{n}": on for n in range(1, monitors + 1)}
+        self.readings = [SimpleNamespace(monitor=f"Monitor{n}", playlist="evening", seen=4, total=20, percent=20,
+                                         current=f"X:/walls/{n}/a.mp4", current_title=f"Wall {n}")
+                         for n in range(1, monitors + 1)]
+        self.asked, self.changed = [], []
+        self.widget = DesktopWidget(store)
+        self.widget.favorite_requested.connect(self.answer)
+        self.tell()
+        self.widget.show()
+        app.processEvents()
+        self.widget.move(200, 200)
+        self.widget._position_timer.stop()
+        self.window = self.widget.windowHandle()
+
+    def tell(self):
+        marks = {f"Monitor{folder[-1]}": (folder, "unknown" if on is None else "on" if on else "off", "")
+                 for folder, on in self.state.items()}
+        self.widget.render(self.readings, {}, self.readings[0], favorites=marks)
+
+    def answer(self, folder, on):
+        self.asked.append(folder)
+        if self.state[folder] is not on:
+            self.state[folder] = on
+            self.changed.append(folder)
+        self.tell()
+
+    def heart(self, row=0):
+        heart = self.widget.rows[row].heart
+        return heart.mapTo(self.widget, heart.rect().center())
+
+    def drag(self, start, by, back=False):
+        QTest.mousePress(self.window, Qt.LeftButton, Qt.NoModifier, start)
+        # In steps, as a hand does it. The window follows, so a place in it does not move.
+        for part in (.5, 1):
+            QTest.mouseMove(self.window, start + by * part)
+        moved = self.widget.pos()
+        QTest.mouseRelease(self.window, Qt.LeftButton, Qt.NoModifier, start if back else start + by)
+        app.processEvents()
+        return moved
+
+    def close(self):
+        self.widget._position_timer.stop()
+        self.widget.close()
+
+
+far = QApplication.startDragDistance()
+for mode, design, size, least in (("compact", "rectangles", 112, 24), ("compact", "rings", 112, 24),
+                                  ("compact", "rectangles", 176, 35), ("expanded", "rings", 144, 26)):
+    hearts = Hearts(mode, design, size)
+    widget, heart = hearts.widget, hearts.widget.rows[0].heart
+    where = f"{design} {mode} {size}"
+    check(f"{where}: the heart takes the pointer in at least {least} px, with a hand",
+          min(heart.width(), heart.height()) >= least and heart.cursor().shape() == Qt.PointingHandCursor
+          and widget.rows[0].rect().contains(heart.geometry()))
+    QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    pressed = list(hearts.asked)
+    QTest.mouseRelease(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    check(f"{where}: a click acts on release", pressed == [] and hearts.asked == ["X:/walls/1"])
+    check(f"{where}: and is no move, so no place is saved", not widget._position_timer.isActive())
+    QTest.mouseClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    check(f"{where}: another click takes it back", hearts.asked == ["X:/walls/1"] * 2 and not hearts.state["X:/walls/1"])
+    hearts.asked.clear()
+    QTest.mouseDClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    check(f"{where}: a double-click changes it once and keeps the view",
+          hearts.asked == ["X:/walls/1"] and widget.mode == mode)
+    hearts.asked.clear()
+    before = widget.pos()
+    moved = hearts.drag(hearts.heart(), QPoint(4 * far, 2 * far))
+    check(f"{where}: a drag from the heart moves the widget and changes nothing", moved != before and not hearts.asked)
+    hearts.close()
+
+hearts = Hearts()
+before = hearts.widget.pos()
+moved = hearts.drag(hearts.heart(), QPoint(far - 2, 0))
+check("a hand that shakes a little still clicks", moved == before and hearts.asked == ["X:/walls/1"])
+hearts.asked.clear()
+QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+hearts.readings[0].current, hearts.state = "X:/walls/9/a.mp4", {"X:/walls/9": False, "X:/walls/2": False}
+hearts.widget.render(hearts.readings, {}, hearts.readings[0], favorites={"Monitor1": ("X:/walls/9", "off", "")})
+QTest.mouseRelease(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+check("a wallpaper that changes under the pressed heart is not the one clicked", not hearts.asked)
+QTest.mouseDClick(hearts.window, Qt.LeftButton, Qt.NoModifier, QPoint(80, 80))
+check("a double-click elsewhere still switches the view", hearts.widget.mode == "expanded" and not hearts.asked)
+hearts.close()
+
+hearts = Hearts()
+other = QWidget()
+other.move(600, 600)
+other.show()
+other.activateWindow()
+app.processEvents()
+QTest.mouseMove(hearts.window, QPoint(90, 90))
+QTest.mouseMove(hearts.window, hearts.heart())
+until = time.monotonic() + 20
+while not QToolTip.isVisible() and time.monotonic() < until:
+    QTest.qWait(20)
+check("the heart's tool tip shows although the widget is not the active window, as on a desktop",
+      not hearts.widget.isActiveWindow() and QToolTip.text() == "Add to favorites")
+QToolTip.hideText()
+other.close()
+hearts.close()
+
+hearts = Hearts("expanded")
+QTest.mouseMove(hearts.window, QPoint(200, 60))
+QTest.mouseMove(hearts.window, hearts.heart(1))
+app.processEvents()
+shown = hearts.widget.testAttribute(Qt.WA_AlwaysShowToolTips)
+hearts.widget._toggle_mode()
+check("rows made anew under the pointer do not leave the widget's own tool tip on",
+      shown and not hearts.widget.testAttribute(Qt.WA_AlwaysShowToolTips))
+hearts.close()
+
+hearts = Hearts()
+widget, heart = hearts.widget, hearts.widget.rows[0].heart
+
+
+def let_go():
+    """The button comes up over the heart, for a press that is no longer one."""
+    QTest.mouseRelease(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    return not hearts.asked and not widget._position_timer.isActive()
+
+
+QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+widget.hide()
+widget.show()
+app.processEvents()
+widget._position_timer.stop()
+check("a heart pressed as the widget was hidden is not clicked later", let_go())
+QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+widget.show_options()
+widget._menu.close()
+check("nor one pressed as the menu opened", let_go())
+QTest.mouseDClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+check("the end of a double-click on the heart is no move", hearts.asked == ["X:/walls/1"]
+      and not widget._position_timer.isActive())
+hearts.asked.clear()
+QTest.mousePress(heart, Qt.LeftButton)
+QTest.mouseDClick(heart, Qt.LeftButton)
+check("and leaves no press behind", widget._pressed is None)
+hearts.close()
+
+hearts = Hearts(locked=True)
+before = hearts.widget.pos()
+QTest.mouseClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+check("a locked widget takes a click on its heart", hearts.asked == ["X:/walls/1"])
+moved = hearts.drag(hearts.heart(), QPoint(8 * far, 0))
+check("a locked widget is not dragged by it, and letting go elsewhere is no click",
+      moved == before and hearts.asked == ["X:/walls/1"])
+hearts.close()
+
+hearts = Hearts("expanded")
+QTest.mouseClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart(1))
+check("each row's heart is its own monitor's", hearts.asked == ["X:/walls/2"])
+hearts.asked.clear()
+hearts.widget.rows[1].setFocus()
+QTest.keyClick(hearts.widget.rows[1], Qt.Key_Space)
+check("Space changes the focused row's", hearts.asked == ["X:/walls/2"])
+hearts.asked.clear()
+hearts.widget.rows[1].pause_button.setFocus()
+QTest.keyClick(hearts.widget.rows[1].pause_button, Qt.Key_Space)
+check("and still presses a focused button", not hearts.asked)
+hearts.widget.setFocus()
+QTest.keyClick(hearts.widget, Qt.Key_Space)
+check("with no row in focus it changes nothing", not hearts.asked)
+menu = hearts.widget.build_menu(hearts.widget.rows[1])
+check("the menu's third item names the monitor when there are several",
+      [a.text() for a in menu.actions()][:3] == ["Pause all monitors", "Next wallpaper · Monitor2", "Add to favorites · Monitor2"]
+      and menu.actions()[2].isEnabled())
+menu.actions()[2].trigger()
+check("it changes that monitor's", hearts.asked == ["X:/walls/2"])
+skipped = []
+hearts.widget.player_requested.connect(lambda *what: skipped.append(what))
+menu.actions()[1].trigger()
+check("and Next is that monitor's too", skipped == [("next", "Monitor2")])
+with patch.object(hearts.widget, "show_options") as options:
+    row = hearts.widget.rows[1]
+    at = row.mapTo(hearts.widget, QPoint(200, 60))
+    QApplication.sendEvent(hearts.widget, QContextMenuEvent(QContextMenuEvent.Mouse, at, hearts.widget.mapToGlobal(at)))
+    check("a right-click opens the menu of the row under the pointer", options.call_args.args[1] is row)
+hearts.close()
+
+hearts = Hearts()
+QTest.keyClick(hearts.widget, Qt.Key_Space)
+check("a compact widget's Space needs no row in focus", hearts.asked == ["X:/walls/1"])
+check("the menu's words follow the state", hearts.widget.build_menu().actions()[2].text() == "Remove from favorites")
+hearts.widget.rows[0].setFocus()
+with patch.object(hearts.widget, "_menu", create=True):
+    QTest.keyClick(hearts.widget.rows[0], Qt.Key_Return)
+    check("Enter still opens the menu", hearts.widget._menu.isVisible())
+    hearts.widget._menu.close()
+menu = hearts.widget.build_menu()
+hearts.asked.clear()
+hearts.changed.clear()
+hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
+hearts.tell()
+menu.actions()[2].trigger()
+check("a mark changed from elsewhere under the open menu is not turned into the opposite of its words",
+      not hearts.changed)
+hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
+hearts.tell()
+menu.actions()[2].trigger()
+check("while one that is again what the menu says is changed", hearts.changed == ["X:/walls/1"])
+hearts.state["X:/walls/1"] = None
+hearts.asked.clear()
+hearts.tell()
+QTest.mouseClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+QTest.keyClick(hearts.widget.rows[0], Qt.Key_Space)
+unknown = hearts.widget.build_menu().actions()[2]
+check("while it is not known neither a click nor Space nor the menu changes it",
+      not hearts.asked and unknown.text() == "Add to favorites" and not unknown.isEnabled())
+check("and there is no hand over it", hearts.widget.rows[0].heart.cursor().shape() != Qt.PointingHandCursor)
+hearts.close()
 
 page.close()
 fixture.close()

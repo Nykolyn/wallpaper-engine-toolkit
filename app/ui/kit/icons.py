@@ -2,8 +2,8 @@
 
 Twenty-six are the design system's set: a 16 px grid, a 1.3 px stroke,
 `currentColor`. The rest are the few glyphs the screens draw outside that set
-(plus, clipboard, tag, video, folderPlus, sortUp, and the up and left
-chevrons), taken from the screens' own markup.
+(plus, clipboard, tag, video, folderPlus, sortUp, the up and left chevrons,
+and the favorite's heart, hollow and full), taken from the screens' own markup.
 
 Icons are rendered with QSvgRenderer after `currentColor` is replaced, and
 cached by name, colour, size and device pixel ratio: painting an icon is a
@@ -61,6 +61,8 @@ _BODIES: dict[str, str] = {
     "sortUp": '<polyline points="4.4,9.4 8,5.6 11.6,9.4"></polyline>',       # sorted table header
     "chevU": '<polyline points="3.6,10 8,5.8 12.4,10"></polyline>',          # SpinBox up arrow
     "chevL": '<polyline points="10,3.6 5.8,8 10,12.4"></polyline>',          # Pagination back
+    "heart": '<path stroke-width="1.4" stroke-linejoin="round" d="M8 13.7C3.4 10.5 1.7 8.2 1.7 5.7A3.25 3.25 0 0 1 8 4.5a3.25 3.25 0 0 1 6.3 1.2c0 2.5-1.7 4.8-6.3 8Z"></path>',      # not a favorite
+    "heartFull": '<path stroke-width="1.4" stroke-linejoin="round" fill="currentColor" d="M8 13.7C3.4 10.5 1.7 8.2 1.7 5.7A3.25 3.25 0 0 1 8 4.5a3.25 3.25 0 0 1 6.3 1.2c0 2.5-1.7 4.8-6.3 8Z"></path>',  # a favorite
 }
 
 _BODIES["cleaner"] = _BODIES["warn"]

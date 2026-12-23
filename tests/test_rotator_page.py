@@ -31,13 +31,17 @@ TMP = Path(tempfile.mkdtemp(prefix="wallpaper_rotator_page_test_"))
 os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 (TMP / "data").mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Offscreen Qt has no fonts of its own, and what fits is part of what is tested.
+os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"))
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 # The labels carry ≈, ·, — and →, which a Windows console's code page (cp1252
 # on CI) cannot always print; a check must not fail for the way its name is shown.
 sys.stdout.reconfigure(errors="replace")
 
-from PySide6.QtCore import Qt                                             # noqa: E402
+from PySide6.QtCore import QPoint, Qt, QTimer                                     # noqa: E402
+from PySide6.QtTest import QTest                                          # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget          # noqa: E402
 
 app = QApplication(sys.argv)
@@ -55,16 +59,19 @@ from app.engines.rotator.core import (                                    # noqa
 from app.engines.rotator.meta import RunMeta                              # noqa: E402
 from app.pages import rotator as page_module                              # noqa: E402
 from app.pages.rotator import (                                           # noqa: E402
-    CSV_COLUMNS, DoneView, LibraryModel, RotatorPage, RunTracker, broken_body, broken_dialog,
+    CSV_COLUMNS, DoneView, LibraryModel, NextRunFacts, RotatorPage, RunTracker, broken_body,
+    broken_dialog,
     broken_groups, broken_reason, broken_title, confirmation, done_steps, done_subtitle,
     duplicates_confirmation, estimate_line, history_csv, history_rows, history_summary,
     idle_subtitle, move_caption, nav_state, plan_captions, plan_rows, playlist_caption,
     playlist_stale, protected_line, record_lines, result_sentence, result_title, result_words,
-    return_caption, running_subtitle, selection_line, short_path, start_dialog, tracker_note,
+    return_caption, running_subtitle, selection_line, share_note, short_path, start_dialog,
+    tracker_note, with_shares,
 )
 from app.services import snapshot as snapshot_module                      # noqa: E402
 from app.services.snapshot import LAST_RUN, PlaylistProgress, Reading, RunSummary  # noqa: E402
 from app.ui.kit import NavState, format as fmt                            # noqa: E402
+from fake_favorites import FakeFavorites                                  # noqa: E402
 
 theme.apply(app)
 animations.ENABLED = True
@@ -93,9 +100,13 @@ def wait_for(condition, ms: int = 20_000) -> bool:
 def preview(**changes) -> dict:
     p = {"in_dest": 1000, "protected": 0, "duplicates_expected": 0, "returning": 1000,
          "reserve_now": 33421, "projected_reserve": 34421, "used": 25217,
-         "available_unique": 8204, "will_reset": False, "count": 1000}
+         "available_unique": 8204, "will_reset": False, "count": 1000,
+         "pools": {"favorites": 1165, "multiplied": 295, "both": 0}, "favorites_problem": ""}
+    pools, shares = {**p["pools"], **changes.pop("pools", {})}, changes.pop("shares", {})
     p.update(changes)
-    return p
+    p["pools"] = {"available": p["projected_reserve" if p["will_reset"] else "available_unique"],
+                  **pools}
+    return with_shares(p, Config(count=p["count"], **shares))
 
 
 # ==== the next run's words ============================================================
@@ -107,8 +118,8 @@ check("the check says how many folders it looks at first",
       captions["check"] == f"34{NB}421 folders looked at before anything moves")
 check("the return: how many go back",
       captions["return"] == f"1{NB}000 folders go back")
-check("the move: how many, drawn from how many with quota",
-      captions["move"] == f"1{NB}000 drawn from 8{NB}204 with quota")
+check("the move: what the batch is made of",
+      captions["move"] == "100 favorites · 100 with a Multiplier · 800 drawn from the rest")
 check("the playlist: Wallpaper Engine restarts once", captions["playlist"]
       == "Wallpaper Engine restarts once")
 dupes = preview(returning=997, duplicates_expected=3)
@@ -119,8 +130,6 @@ check("one folder goes back, in the singular",
 check("an empty myprojects has nothing to return",
       return_caption(preview(returning=0, in_dest=0)) == "myprojects is empty: nothing goes back")
 reset = preview(available_unique=0, will_reset=True)
-check("a new quota cycle draws from all of them",
-      move_caption(reset) == f"1{NB}000 drawn from all 34{NB}421 · new quota cycle")
 check("the playlists the run rebuilds are named",
       playlist_caption(("custom", "custom_1")) == "custom, custom_1 · Wallpaper Engine restarts once")
 check("and when none is made of myprojects, it says there is none to rebuild",
@@ -134,14 +143,12 @@ check("the steps are the engine's, in its order: check, return, move, playlist",
 check("without the rebuild there are three", len(plan_rows(p, batch=1000, refresh=False)) == 3)
 check("while the folders are being counted the captions are empty",
       all(c == "" for _, c in plan_rows(None, batch=5, refresh=True)))
-check("one strategy, as a line (gate G9 A)",
-      selection_line(p) == ("", f"Drawn by remaining quota from 8{NB}204 wallpapers"))
-check("and a warning when a new quota cycle begins",
-      selection_line(reset) == ("warn", "All quotas exhausted — a new cycle restores every multiplier"))
+check("the quota cycle is no news, until a new one begins", selection_line(p) == ""
+      and selection_line(reset) == "All quotas exhausted — a new cycle restores every multiplier")
 partial = preview(available_unique=640)
 check("the last small batch keeps the current quota cycle",
-      move_caption(partial) == "640 drawn from 640 with quota"
-      and selection_line(partial) == ("warn", "Only 640 wallpapers with quota — this batch contains 640")
+      move_caption(partial) == "64 favorites · 64 with a Multiplier · 512 drawn from the rest"
+      and selection_line(partial) == "Only 640 wallpapers with quota — this batch contains 640"
       and confirmation(partial, 39, refresh=False).notes[-1][2].startswith("This batch contains 640"))
 check("[protected] folders are a fact, not an option",
       protected_line(preview(protected=2)) == "2 [protected] folders stay in myprojects"
@@ -151,16 +158,57 @@ check("the estimate is said when there is one, and left out when not",
       estimate_line(900) == "Takes about 15 min. You can keep using the app."
       and estimate_line(None) == "You can keep using the app.")
 
+print("-- the shares, in words --")
+
+
+def of_200(**changes) -> dict:
+    shares = {k: changes.pop(k) for k in list(changes) if k.endswith(("_share", "_unit"))}
+    return preview(count=200, available_unique=38012, shares=shares, **changes)
+
+
+check("what the batch is made of", move_caption(of_200())
+      == "20 favorites · 20 with a Multiplier · 160 drawn from the rest"
+      and share_note(of_200()) == ("", f"The rest: by remaining quota from 38{NB}012 wallpapers"))
+check("one favorite is one", move_caption(of_200(favorite_share=1, favorite_unit="number"))
+      .startswith("1 favorite · 20 with"))
+check("a new cycle is said there too",
+      move_caption(reset).endswith(" drawn from the rest · new quota cycle"))
+none = of_200(favorite_share=0, multiplier_share=0)
+check("nothing reserved: the draw as it always was", share_note(none)
+      == ("", f"Drawn by remaining quota from 38{NB}012 wallpapers")
+      and move_caption(none) == "0 favorites · 0 with a Multiplier · 200 drawn from the rest")
+check("asked for more than the batch", share_note(of_200(favorite_share=70, multiplier_share=50))
+      == ("warn", "The shares ask for 240 of 200. Favorites go first.")
+      and move_caption(of_200(favorite_share=70, multiplier_share=50))
+      == "140 favorites · 60 with a Multiplier · 0 drawn from the rest")
+check("exactly the batch", share_note(of_200(favorite_share=50, multiplier_share=50))
+      == ("", "The shares fill the whole batch."))
+few = {"favorites": 5, "multiplied": 3}
+check("too few of one or of both, and the draw fills the gap",
+      share_note(of_200(pools={"favorites": 5}))
+      == ("warn", "Too few favorites: the draw fills the gap.")
+      and share_note(of_200(pools={"multiplied": 3}))
+      == ("warn", "Too few with a Multiplier: the draw fills the gap.")
+      and share_note(of_200(pools=few)) == ("warn", "Too few for either share: the draw fills the gap."))
+floor = of_200(pools={"favorites": 20, "multiplied": 22, "both": 10})
+check("what depends on which favorites are drawn is a floor, and no warning",
+      move_caption(floor) == "20 favorites · at least 12 with a Multiplier · up to 168 drawn from the rest"
+      and share_note(floor)[0] == "")
+check("favorites that cannot be read", share_note(of_200(pools={"favorites": 0}, favorites_problem="x"))
+      == ("warn", "Favorites cannot be read, so none are reserved."))
+
 print("-- the start confirmation --")
 c = confirmation(p, 39, refresh=True, labels=("custom",), duplicates_folder="X:\\dupes")
 check("it names the run", c.title == "Start run 39?")
 check("and says what goes back and what is drawn",
       c.body == f"The 1{NB}000 folders now in myprojects go back to the reserve first, then "
-                f"1{NB}000 ones are drawn by remaining quota from the 8{NB}204 wallpapers with quota.")
+                f"1{NB}000 are drawn from the 8{NB}204 wallpapers with quota.")
 check("its steps follow the engine, the check being done already",
       [s[0] for s in c.steps] == ["Return the previous batch to the reserve",
                                   f"Move 1{NB}000 new folders in",
                                   "Rebuild the playlist in Wallpaper Engine"]
+      and c.steps[0][1] == f"1{NB}000 folders go back · the reserve then holds 34{NB}421"
+      and c.steps[1][1] == "100 favorites · 100 with a Multiplier · 800 drawn from the rest"
       and c.steps[2][1] == "custom · Wallpaper Engine restarts once")
 check("a normal run has no notes", c.notes == ())
 protected = confirmation(preview(protected=2), 39, refresh=False)
@@ -174,7 +222,7 @@ check("duplicates are said to go to the duplicates folder",
                                                "to X:\\dupes, not back into the reserve."),))
 resets = confirmation(reset, 39, refresh=False)
 check("a reset draws from all, and says why, in warn",
-      "drawn by remaining quota from all 34" in resets.body and "new cycle" in resets.body
+      "drawn from all 34" in resets.body and "new cycle" in resets.body
       and resets.notes[-1][0] == "warn" and "earlier runs stay" in resets.notes[-1][2])
 empty = confirmation(preview(in_dest=0, returning=0), 1, refresh=False)
 check("with nothing to return, it says so",
@@ -815,6 +863,622 @@ check("an Unidentified folder widens the chip column to fit its chip",
       model.fit_chips() and model.columns[5].width > page_module.chip_size("New").width())
 host2.close()
 
+# ==== favorites ================================================================================
+
+print("-- favorites --")
+from app.pages.favorites_ui import SETTLE_MS                               # noqa: E402
+
+SETTLED = SETTLE_MS + 150         # ms by which the counts and the filter have followed a change
+FAV_ROOT = str(Path("X:/reserve"))
+fav_names = ["alder", "birch", "cedar", "dune", "elm", "fern", "[protected] gorse"]
+
+
+def in_reserve(name: str) -> str:
+    return os.path.join(FAV_ROOT, name)
+
+
+service = FakeFavorites(on=[in_reserve(n) for n in ("birch", "elm", "gorse")])
+fav_page = RotatorPage(Config(source=FAV_ROOT, destination=str(Path("X:/myprojects")), duplicates=""),
+                       svc, favorites=service)
+fav_page._set_roots()
+fav_model, fav_table = fav_page.models["reserve"], fav_page.tables["reserve"]
+fav_model.set_names(fav_names)
+fav_page.models["current"].set_names(["alder", "elm"])
+fav_host = Host()
+fav_host.column.addWidget(fav_page)
+fav_host.move(400, 400)
+fav_host.show()
+fav_page._apply_filter()
+wait_for(lambda: False, 150)
+fav_opened: list = []
+real_open = page_module.open_in_explorer
+page_module.open_in_explorer = lambda folder, failed: fav_opened.append(folder)
+
+
+def fav_shown() -> list[str]:
+    return [fav_model.item_at(row) for row in range(fav_model.rowCount())]
+
+
+def fav_mark(name: str) -> str:
+    return fav_model.cell(name, 0).mark
+
+
+def fav_click(name: str) -> int:
+    """A click on a row's heart, with the mouse."""
+    row = fav_shown().index(name)
+    middle = fav_table.rowViewportPosition(row) + fav_table.rowHeight(row) / 2
+    QTest.mouseClick(fav_table.viewport(), Qt.LeftButton,
+                     pos=fav_table.mark_box(0, middle).center().toPoint())
+    return row
+
+
+check("each folder has its mark, a [protected] one beside its lock",
+      [fav_mark(n) for n in ("alder", "birch", "[protected] gorse")] == ["off", "on", "on"]
+      and fav_model.cell("[protected] gorse", 0).icon == "lock")
+check("without the service every mark is unknown, and none is called \"not a favorite\"",
+      LibraryModel().cell("alder", 0).mark == "unknown")
+check("the summary and the button count the shown view's favorites",
+      "3 favorites" in fav_page.summary.items() and fav_page.favorites.button.note() == "3")
+row = fav_click("alder")
+check("a click on the heart changes that folder's mark and does not open it",
+      service.calls == [("toggle", in_reserve("alder"))] and fav_opened == []
+      and fav_mark("alder") == "on")
+check("and plays on its row", (fav_table.mark_change(row) or ("",))[0] == "add")
+check("the counts follow", wait_for(lambda: "4 favorites" in fav_page.summary.items())
+      and fav_page.favorites.button.note() == "4")
+
+fact_reads: list = []
+fav_page._facts_timer.stop()
+fav_page._facts_timer.timeout.connect(lambda: fact_reads.append(1))
+fav_click("cedar")
+check("and the split's, which say how many have quota", wait_for(lambda: fact_reads == [1]))
+fav_page.state = "running"
+fact_reads.clear()
+fav_click("cedar")
+wait_for(lambda: False, SETTLED)
+check("which a run leaves alone", not fav_page._facts_timer.isActive() and fact_reads == [])
+fav_page.state = "idle"
+
+counted: list = []
+real_folders = fav_model.folders
+fav_model.folders = lambda: counted.append(1) or real_folders()
+for _ in range(30):
+    service.changed.emit()
+wait_for(lambda: False, SETTLED)
+check(f"a burst of changes counts them once ({len(counted)})", len(counted) == 1)
+del fav_model.folders
+
+fav_page.favorites.button.click()
+check("Favorites leaves the favorites only", fav_model.favorites_only
+      and fav_shown() == ["[protected] gorse", "alder", "birch", "elm"])
+check("and the footer counts those", fav_page.footer.text() == "4 favorites")
+fav_page.filter.setText("l")
+check("together with the text", wait_for(lambda: fav_shown() == ["alder", "elm"])
+      and fav_page.footer.text() == "2 of 7 folders")
+fav_page.filter.setText("nowhere")
+check("a filter nothing matches says so", wait_for(lambda: fav_shown() == [])
+      and fav_model.empty_text == "No folder matches this filter.")
+fav_page.filter.setText("l")
+wait_for(lambda: len(fav_shown()) == 2)
+fav_page.show_view("current")
+check("and in Current too, with Current's own count",
+      fav_page.models["current"].item_rows() == 2 and fav_page.favorites.button.note() == "2")
+fav_page.show_view("history")
+check("History has no such filter", not fav_page.favorites.button.isVisible())
+fav_page.show_view("reserve")
+fav_page.filter.setText("")
+wait_for(lambda: len(fav_shown()) == 4)
+fav_click("birch")
+wait_for(lambda: False, SETTLED)
+check("a heart removed while only favorites show leaves its row where it is",
+      fav_shown() == ["[protected] gorse", "alder", "birch", "elm"] and fav_mark("birch") == "off"
+      and "3 favorites" in fav_page.summary.items())
+service.elsewhere(in_reserve("fern"))
+check("a change made elsewhere is let in, and still does not take that row away",
+      wait_for(lambda: fav_shown() == ["[protected] gorse", "alder", "birch", "elm", "fern"]))
+fav_page.filter.setText("b")
+wait_for(lambda: False, SETTLED)
+fav_page.filter.setText("")
+check("it goes once the filter is used again",
+      wait_for(lambda: fav_shown() == ["[protected] gorse", "alder", "elm", "fern"]))
+fav_click("elm")
+fav_page._refilter()
+check("removed and filtered again, a row is gone", "elm" not in fav_shown())
+service.refuse(in_reserve("elm"), "a made-up reason")
+check("and listed again once the change is refused, with the count",
+      wait_for(lambda: "elm" in fav_shown()) and "4 favorites" in fav_page.summary.items()
+      and fav_page.favorites.button.note() == "4")
+looks: list = []
+real_keep = fav_model._filter
+fav_model._filter = lambda item: looks.append(item) or real_keep(item)
+fav_click("fern")
+wait_for(lambda: False, SETTLED)
+check(f"after one's own click only that row is looked at again ({looks})", set(looks) <= {"fern"})
+fav_click("fern")
+fav_page._refilter()
+before = set(service.on)
+service.elsewhere(*(in_reserve(n) for n in ("elm", "alder", "fern", "gorse")))
+check("with no favorite left, the list says how to add one", wait_for(lambda: fav_shown() == [])
+      and fav_model.empty_text == "No favorites yet. Click the heart beside a name to add one.")
+fav_model.set_names([])
+fav_page._render_table_bars()
+check("but not of a list that is still being read, or is empty", fav_model.empty_text == "")
+fav_model.set_names(fav_names)
+fav_page._apply_filter()
+service.on = before
+service.changed.emit()
+wait_for(lambda: len(fav_shown()) == 4)
+fav_page.favorites.button.click()
+check("Favorites off again shows every folder", len(fav_shown()) == len(fav_names)
+      and fav_model.empty_text == "" and fav_page.footer.text() == "7 folders")
+
+fav_table.sort_by_mark()
+first = ["[protected] gorse", "alder", "elm", "fern"]
+check("sorted by the mark: favorites first, by name within",
+      fav_shown() == [*first, "birch", "cedar", "dune"])
+fav_click("elm")
+service.elsewhere(in_reserve("cedar"))
+wait_for(lambda: False, SETTLED)
+check("neither a click nor a change made elsewhere moves a row",
+      fav_shown() == [*first, "birch", "cedar", "dune"])
+fav_table.sort_by_mark()
+check("until the sort is used again",
+      fav_shown() == ["[protected] gorse", "alder", "cedar", "fern", "birch", "dune", "elm"])
+
+
+class Quota:
+    def __init__(self, **left):
+        self.left = left
+
+    def multiplier(self, name):
+        return self.left.get(name, 1)
+
+    remaining = multiplier
+
+
+fav_model.quota = Quota()
+fav_table.sort_by(page_module.LIBRARY_REMAINING, Qt.DescendingOrder)
+fav_table.sort_by_mark()
+fav_click("alder")
+fav_page._quota_updated(Quota(dune=9, fern=7))
+check("a new Remaining is put in order within the marks, and the row clicked keeps its place among them",
+      fav_shown()[0] == "fern" and fav_shown()[4] == "dune" and "alder" in fav_shown()[:4]
+      and fav_model.mark_order() == Qt.AscendingOrder)
+
+fav_model.deleting.add("fern")
+service.calls.clear()
+fav_click("fern")
+check("a folder being deleted keeps its mark and takes no click",
+      service.calls == [] and fav_mark("fern") == "on")
+fav_model.deleting.clear()
+service.loaded = False
+service.changed.emit()
+check("before the first look at the file, the marks are being read, and Steam is not to blame",
+      wait_for(lambda: fav_page.favorites.button.toolTip() == "The favorites are being read")
+      and fav_model.cell("elm", 0).mark_tip == "Not known yet: the favorites are being read")
+service.loaded = True
+service.problem = "favorites.sqlite could not be used: file is not a database"
+service.changed.emit()
+fav_click("elm")
+check("marks that cannot be read are unknown, take no click and are not counted",
+      fav_mark("elm") == "unknown" and service.calls == [] and fav_opened == []
+      and wait_for(lambda: "favorites not known" in fav_page.summary.items())
+      and fav_page.favorites.button.note() == "")
+page_module.open_in_explorer = real_open
+fav_host.close()
+
+# ==== the copies that are already there ==========================================================
+
+print("-- the old copies --")
+OLD = TMP / "old copies"
+for folder in ("reserve/101", "myprojects/102", "lonely/103"):
+    (OLD / folder).mkdir(parents=True)
+
+
+def old_page(service, source="reserve", destination="myprojects"):
+    return RotatorPage(Config(source=str(OLD / source), destination=destination and str(OLD / destination),
+                              duplicates=""), svc, favorites=service,
+                       index=LibraryIndex(TMP / "old copies.json"))
+
+
+def imports(service) -> list:
+    return [call[1] for call in service.calls if call[0] == "import"]
+
+
+def walk(page) -> None:
+    page._start_library()
+    wait_for(lambda: page._library is not None and page._walked == page._library_roots, 5000)
+
+
+waiting = FakeFavorites()
+waiting.copies_pending = True
+old = old_page(waiting)
+old._index.load()
+waiting.changed.emit()
+check("nothing is marked before the folders have been read", imports(waiting) == [])
+walk(old)
+check("once they are, the reserve's and myprojects' folders are handed over",
+      imports(waiting) == [[["101"], ["102"]]])
+old._set_state("running")
+waiting.changed.emit()
+check("not while a rotation runs", len(imports(waiting)) == 1)
+old._set_state("idle")
+check("but once it has ended", len(imports(waiting)) == 2)
+asked: list = []
+old._facts_timer.timeout.connect(lambda: asked.append(1))
+waiting.copies_marked.emit(2)
+check("the next run's facts are asked for again once they are marked",
+      wait_for(lambda: asked, 3000))
+old._stop_library(wait=True)
+
+late = FakeFavorites()                      # Steam's list arrives after the walk
+page_late = old_page(late)
+walk(page_late)
+late.changed.emit()
+before_list = imports(late)
+late.copies_pending = True
+late.changed.emit()
+check("Steam's list arriving last starts it", before_list == [] and len(imports(late)) == 1)
+page_late._stop_library(wait=True)
+
+only = FakeFavorites()
+only.copies_pending = True
+page_only = old_page(only, "lonely", "")
+walk(page_only)
+check("myprojects is left out when it is not set", imports(only) == [[["103"]]])
+page_only._stop_library(wait=True)
+
+gone = FakeFavorites()
+gone.copies_pending = True
+page_gone = old_page(gone, "reserve", "unplugged")
+page_gone._start_library()
+wait_for(lambda: imports(gone), 1000)
+check("a set folder that is not there holds it back", imports(gone) == [])
+page_gone._stop_library(wait=True)
+
+class Walk(page_module.LibraryIndexWorker):
+    """A walk that ends when the test says."""
+
+    def start(self):
+        pass
+
+    def end(self, complete=True):
+        self.walked.emit(SimpleNamespace(complete=complete, missing=[]))
+
+
+real_walk, page_module.LibraryIndexWorker = page_module.LibraryIndexWorker, Walk
+held = FakeFavorites()
+page_held = old_page(held)
+page_held._start_library()
+page_held._library.end()
+held.copies_pending = True
+page_held._stop_library()                   # a rotation, and after it
+page_held._start_library()
+held.changed.emit()
+check("an earlier walk counts for nothing once another has begun", imports(held) == [])
+page_held._library.end()
+check("which hands the folders over when it ends, once", len(imports(held)) == 1)
+
+page_held._stop_library()
+page_held._start_library()
+replaced = page_held._library
+told = threading.Thread(target=replaced.end)    # ends, and is replaced before the window hears
+told.start()
+told.join()
+page_held._stop_library()
+page_held._start_library()
+app.processEvents()
+check("nor does the end of a walk that was replaced, told late", len(imports(held)) == 1)
+page_held._library.end(complete=False)
+held.changed.emit()
+check("a cancelled walk holds the import back", len(imports(held)) == 1)
+
+for tool in ("cleaner", "reserve"):
+    job = svc.jobs.start(tool, "Made-up work")
+    before = len(imports(held))
+    page_held._library.end()
+    held.changed.emit()
+    check(f"a running {tool} job holds it back", len(imports(held)) == before)
+    job.finish("clean")
+    check(f"until the {tool} job ends", len(imports(held)) > before)
+page_held._stop_library()
+page_module.LibraryIndexWorker = real_walk
+
+# ==== the shares of a batch ====================================================================
+
+print("-- the shares --")
+share_config = Config(source=str(RESERVE), destination=str(MYPROJECTS), duplicates=str(DUPES),
+                      count=200)
+share_page = RotatorPage(share_config, svc, favorites=FakeFavorites())
+share_host = Host()
+share_host.column.setContentsMargins(0, 0, 0, 0)
+share_host.column.addWidget(share_page)
+share_host.move(400, 400)
+share_host.resize(984, 600)             # what the window of 1040 × 720 leaves a page
+share_host.show()
+looked: list = []
+share_page._read_facts = lambda: looked.append(1)
+share_page._facts_timer.timeout.disconnect()
+share_page._facts_timer.timeout.connect(share_page._read_facts)
+share_page.history = History([])
+share_page._render()
+split = share_page.next_run.split
+check("before the folders are counted, the shares are shown as asked, without counts",
+      split.outcome("favorite") == "= 20" and split.caption("favorite") == ""
+      and split.caption("multiplier") == "" and share_page.plan.start.isEnabled())
+
+
+def counted_as(problem: str = "", **changes) -> None:
+    share_page._take_facts(NextRunFacts(None, preview(
+        count=share_config.count, available_unique=38012, pools={"favorites": 4765, **changes},
+        favorites_problem=problem), ("custom",), 900, 3))
+
+
+def saved_shares() -> tuple:
+    c = Config.load()
+    return c.favorite_share, c.favorite_unit, c.multiplier_share, c.multiplier_unit
+
+
+def move_words(of=share_page) -> str:
+    return of.texts()["plan"][2][1]
+
+
+def start_in_view() -> bool:
+    start = share_page.plan.start
+    app.processEvents()
+    top = start.mapTo(share_host, start.rect().topLeft()).y()
+    steps = share_page.plan.steps.parentWidget().parentWidget()      # what they scroll in
+    return (start.isVisible() and top + start.height() <= share_host.height()
+            and top >= steps.mapTo(share_host, steps.rect().bottomLeft()).y())
+
+
+wait_for(lambda: False, 50)
+counted_as()
+check("counted, they have their counts", split.caption("favorite") == f"4{NB}765 with quota"
+      and move_words() == "20 favorites · 20 with a Multiplier · 160 drawn from the rest"
+      and share_page.texts()["next"]["selection"].startswith("The rest: "))
+check("Start rotation is in view at 1040 × 720, under the whole of Next run", start_in_view()
+      and not share_page.side_scroll.scrolls())
+looked.clear()
+rows_before = [row for row, *_ in share_page.plan.steps._rows]
+share_page._set_share("favorite", 70, "percent")
+share_page._set_share("multiplier", 50, "percent")
+check("a share is shown at once",
+      move_words() == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
+      and share_page.texts()["next"]["selection"]
+      == "The shares ask for 240 of 200. Favorites go first.")
+check("and saved in a moment, with no folder listed again",
+      wait_for(lambda: saved_shares() == (70, "percent", 50, "percent"), 5000) and looked == [])
+check("without building the steps again", rows_before == [r for r, *_ in share_page.plan.steps._rows])
+check("Start is in view with that warning", start_in_view())
+saves: list = []
+real_save = Config.save
+Config.save = lambda self: saves.append(1) or real_save(self)
+split_bar = split.bar
+QTest.mousePress(split_bar, Qt.LeftButton, pos=split_bar.rect().center())
+for x in range(150, 60, -10):
+    QTest.mouseMove(split_bar, split_bar.rect().topLeft() + QPoint(x, 5))
+dragged = move_words()
+wait_for(lambda: False, page_module.SHARE_SAVE_MS + 150)
+held_still = list(saves)
+QTest.mouseRelease(split_bar, Qt.LeftButton, pos=QPoint(60, 5))
+check("a drag is followed by the words, and saved once it is let go, not while it is held",
+      dragged.split()[0] != "140" and held_still == [] and wait_for(lambda: saves == [1], 5000)
+      and saved_shares()[0] == share_config.favorite_share < 25)
+saves.clear()
+split.field("favorite").setFocus()
+split.field("favorite").selectAll()
+QTest.keyClicks(split.field("favorite"), "33")
+QTest.keyClick(split.field("favorite"), Qt.Key_Up)
+check("typing and keys are saved once, when they stop", saves == []
+      and wait_for(lambda: saves == [1], 5000) and saved_shares()[0] == 34)
+share_page._set_share("favorite", 35, "percent")
+share_page.hide()
+check("leaving the page saves at once", saved_shares()[0] == 35)
+share_page.show()
+share_page._set_share("favorite", 36, "percent")
+share_page._shutdown()
+check("and so does the end of the app", saved_shares()[0] == 36)
+split.field("favorite").selectAll()
+QTest.keyClick(split.field("favorite"), Qt.Key_Backspace)
+edge_x = QPoint(round(split_bar.x_of(split_bar.drawn()[1])), 5)
+QTest.mousePress(split_bar, Qt.LeftButton, pos=edge_x)
+QTest.mouseRelease(split_bar, Qt.LeftButton, pos=edge_x)
+share_page._save_shares()
+check("a field left empty for the other edge is 0 in memory and on disk",
+      share_config.favorite_share == 0 and saved_shares()[0] == 0)
+share_page._set_share("favorite", 0, "percent")
+share_page._set_share("multiplier", 0, "percent")
+check("0 and 0: the ordinary draw, Start in view", start_in_view()
+      and move_words() == "0 favorites · 0 with a Multiplier · 200 drawn from the rest")
+share_page._save_shares()
+again = RotatorPage(Config.load(), svc, favorites=FakeFavorites())
+check("a new page reads the saved shares, a 0 too",
+      again.next_run.split.field("favorite").text() == "0"
+      and again.next_run.split.field("multiplier").text() == "0")
+again.deleteLater()
+share_page._set_share("favorite", 10, "percent")
+share_page._set_share("multiplier", 10, "percent")
+share_page.next_run.batch.setValue(50)
+check("the batch from 200 to 50 gives 5, 5 and 40 at once, and the folders are counted again",
+      move_words() == "5 favorites · 5 with a Multiplier · 40 drawn from the rest"
+      and wait_for(lambda: looked == [1], 2000))
+share_page.next_run.batch.setValue(1)
+check("a batch of 1", move_words() == "1 favorite · 0 with a Multiplier · 0 drawn from the rest"
+      and start_in_view())
+share_page.next_run.batch.setValue(200)
+
+
+def refuse_to_save(self):
+    raise OSError("the disk is full")
+
+
+Config.save = refuse_to_save
+share_page.messages.clear()
+for value in (11, 12, 13):
+    share_page._set_share("favorite", value, "percent")
+wait_for(lambda: share_page.messages, 5000)
+check("shares that cannot be saved say so once", len(share_page.messages) == 1
+      and share_page.messages[0][0] == "danger" and "could not be saved" in share_page.messages[0][1])
+Config.save = real_save
+share_page._set_share("favorite", 10, "percent")
+share_page._save_shares()
+
+share_page._take_facts(NextRunFacts(None, preview(count=1000, available_unique=640), None, None, None))
+check("the quota warning is about the batch as it is now, not as it was counted",
+      share_page.texts()["next"]["reset"] == "" and "200 drawn" not in move_words())
+share_page.next_run.batch.setValue(1000)
+check("and comes at once with a larger one", share_page.texts()["next"]["reset"]
+      == "Only 640 wallpapers with quota — this batch contains 640")
+share_page.next_run.batch.setValue(200)
+share_page._facts_timer.stop()
+
+counted_as(problem="favorites.sqlite: file is not a database", favorites=0)
+check("favorites that cannot be read are a warning, and Start stays on",
+      split.caption("favorite") == "cannot be read"
+      and share_page.texts()["next"]["selection"].startswith("Favorites cannot be read")
+      and share_page.next_run.selection.property("tone") == "warn"
+      and share_page.plan.start.isEnabled() and start_in_view())
+share_page.history.notice = "history.json was missing: 38 runs put back from the newest snapshot."
+share_page._take_facts(NextRunFacts(None, preview(
+    count=200, available_unique=0, will_reset=True, protected=2, favorites_problem="x"),
+    ("custom",), 900, 3))
+check("with everything there is to say, Start is still in view", start_in_view()
+      and share_page.next_run.reset.isVisible() and share_page.next_run.notice.isVisible())
+wait_for(lambda: False, 50)         # the scroll bar has made its room
+check("Next run scrolls then, and the two panels keep one width",
+      share_page.side_scroll.scrolls() and share_page.next_run.width() == share_page.plan.width()
+      == theme.ROTATOR_SIDE)
+steps_scroll = share_page.plan.steps.parentWidget().parentWidget()
+steps_scroll.setFocus(Qt.TabFocusReason)
+QTest.keyClick(steps_scroll, Qt.Key_Down)
+check("the steps can be reached with Tab and scrolled by key where they scroll",
+      bool(steps_scroll.focusPolicy() & Qt.TabFocus) and steps_scroll.focus_visible()
+      and steps_scroll.verticalScrollBar().value() > 0
+      and steps_scroll.accessibleName() == "What a run does")
+share_host.resize(984, 1000)
+app.processEvents()
+check("and are no stop for Tab where they do not", steps_scroll.focusPolicy() == Qt.NoFocus)
+share_host.resize(984, 600)
+share_page.history.notice = ""
+counted_as()
+
+seen_in_question: dict = {}
+
+
+def change_there(dialog) -> bool:
+    """Someone changes the shares in the question, and starts."""
+    seen_in_question["before"] = (dialog.split.outcome("favorite"), dialog.share_note.text())
+    dialog.split.field("favorite").setValue(70)
+    dialog.split.unit("multiplier").set_current_index(1)
+    dialog.split.field("multiplier").setValue(100)
+    seen_in_question.update(
+        after=(dialog.split.outcome("favorite"), dialog.split.outcome("multiplier")),
+        step=dialog.step_caption(1).text(), note=dialog.share_note.text(),
+        panel=split.outcome("favorite"))
+    return True
+
+
+started_with: list = []
+share_page._answer = change_there
+share_page._rotate = lambda p, number: started_with.append(
+    (share_page.config.favorite_share, share_page.config.multiplier_share, saved_shares()))
+share_page._set_state("running")
+share_page._confirm_with(share_page.facts)
+check("the question shows the shares", seen_in_question["before"]
+      == ("= 20", "A change here is kept for the runs that follow."))
+check("changed there, its step and note follow at once, and the panel too",
+      seen_in_question["after"] == ("= 140", "= 60")
+      and seen_in_question["step"] == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
+      and seen_in_question["note"] == "The shares ask for 240 of 200. Favorites go first."
+      and seen_in_question["panel"] == "= 140")
+check("and the run starts with them, saved by then",
+      started_with == [(70, 100, (70, "percent", 100, "number"))])
+del share_page._answer
+
+
+def in_the_question(act) -> None:
+    """The real question, open and waiting, and someone at the keyboard."""
+    def now() -> None:
+        dialog = share_page.last_dialog
+        try:
+            act(dialog)
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+    share_page._set_state("running")
+    started_with.clear()
+    QTimer.singleShot(100, now)
+    share_page._confirm_with(share_page.facts)
+
+
+still_open: list = []
+
+
+def type_and_leave(dialog) -> None:
+    field = dialog.split.field("favorite")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "25")
+    QTest.keyClick(field, Qt.Key_Return)
+    still_open.append(dialog.isVisible())
+    QTest.keyClick(field, Qt.Key_Escape)
+    still_open.append(dialog.isVisible())
+
+
+def type_and_start(dialog) -> None:
+    field = dialog.split.field("favorite")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "35")
+    QTest.mouseClick(dialog.confirm_button(), Qt.LeftButton)
+
+
+in_the_question(type_and_leave)
+check("in the real question: Enter in a field does not start, Esc closes it and starts nothing",
+      still_open == [True, False] and started_with == [])
+check("and what was typed is kept", share_config.favorite_share == 25 and saved_shares()[0] == 25
+      and split.field("favorite").text() == "25")
+in_the_question(type_and_start)
+check("Start uses what was typed", [s[0] for s in started_with] == [35] and saved_shares()[0] == 35)
+del share_page._rotate
+share_page._set_state("idle")
+check("back in the panel they are what they were made there", split.field("favorite").text() == "35"
+      and split.unit("multiplier").current_index() == 1)
+question = start_dialog(confirmation(preview(protected=2, duplicates_expected=2), 39, refresh=True),
+                        None)
+page_module.show_shares(question, preview(protected=2, duplicates_expected=2), Config())
+question.show()
+height = question.panel.height()
+page_module.show_shares(question, preview(shares={"favorite_share": 70, "multiplier_share": 50}),
+                        Config(favorite_share=70, multiplier_share=50))
+app.processEvents()
+check("a warning in the question moves nothing in it", question.panel.height() == height)
+page_module.show_shares(question, None, Config())
+check("with nothing counted, the question stays as it is", question.split.outcome("favorite") == "= 700")
+question.close()
+
+go_on = threading.Event()
+newer = share_page.facts
+
+
+def older_look() -> NextRunFacts:
+    go_on.wait(20)
+    return NextRunFacts(error="an older look at the folders")
+
+
+share_page._facts_token = share_page._offload.run(older_look, share_page._take_facts)
+share_page._answer = lambda dialog: False
+share_page._begin_check(then_rotate=False)
+wait_for(lambda: share_page.state == "running")
+go_on.set()
+wait_for(lambda: share_page.state == "idle")
+wait_for(lambda: False, 200)
+check("a look at the folders from before the check does not come in over it",
+      share_page.facts is newer)
+del share_page._answer
+share_host.close()
+
 # ==== the fixtures =============================================================================
 
 print("-- every fixture loads --")
@@ -827,6 +1491,9 @@ said = {}
 for state in RotatorPage.FIXTURES:
     fixture_page.load_fixture(state)
     said[state] = fixture_page.texts()
+    if state == "idle":
+        shown_model = fixture_page.models["reserve"]
+        idle_marks = {shown_model.cell(shown_model.item_at(r), 0).mark for r in range(5)}
     dialog = getattr(fixture_page, "fixture_dialog", None)
     if dialog is not None:
         dialog.close()
@@ -834,6 +1501,8 @@ for state in RotatorPage.FIXTURES:
 check("idle: the next run, its steps and the reserve",
       said["idle"]["state"] == "idle" and said["idle"]["next"]["run"] == "run 39"
       and said["idle"]["summary"][:2] == [f"33{NB}421 folders", f"8{NB}204 with quota"])
+check("the made-up reserve has favorites, some of them on the first screen, and says how many",
+      any(item.endswith("favorites") for item in said["idle"]["summary"]) and idle_marks == {"on", "off"})
 check("running: the run, its count and its time left",
       said["running"]["run"]["count"] == f"412 / 1{NB}000"
       and said["running"]["run"]["left"] == "≈6 min left"

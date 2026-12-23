@@ -7,17 +7,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .favorites import CarriedMarks, FavoritesStore, Kept
 from .file_copy import copy_to_reserve, destination_info, manifest, reserve_check, reserve_target
 from .library import find_workshop_content
 from .review import we_folders
 from .steam_api import SteamClient, SteamError
+from .steam_ugc import UNAVAILABLE
 from .wallpaper_delete import (_recycle, _unsubscribe_many, agreed, delete_wallpaper,
                                drop_subscriptions, workshop_id)
 from .wallpaper_meta import author_names, read_meta
 
 CHECK_AGE = 24 * 3600
-# Steam EResult: FileNotFound, AccessDenied, ItemDeleted. Other failures are inconclusive.
-UNAVAILABLE = (9, 15, 86)
 
 
 @dataclass
@@ -165,10 +165,17 @@ def _finish(staged: Staged, dropped, recycle) -> str | Exception:
 
 
 def move_many(folders, reserve, *, unsubscribe_many=_unsubscribe_many, recycle=_recycle,
-              on_progress=None) -> list[str | Exception]:
+              on_progress=None, favorites: dict[str, bool | None] | None = None,
+              current: str | None = None, store: FavoritesStore | None = None) -> list[Kept | Exception]:
     """Move a selection to the reserve: stage every folder, ask Steam to drop
     them all in one session, then publish. One reserve path or exception per
-    folder, in order."""
+    folder, in order.
+
+    ``favorites`` is each folder's mark, which goes with it once every folder is
+    where it stays: a favorites file in use must not hold one up. ``current`` is the
+    current wallpapers folder, whose own marks are kept."""
+    favorites, marks = favorites or {}, CarriedMarks(current, store)
+    copies: dict[int, Kept] = {}
     staged: list[Staged | Exception] = []
     for folder in folders:
         try:
@@ -177,9 +184,23 @@ def move_many(folders, reserve, *, unsubscribe_many=_unsubscribe_many, recycle=_
             staged.append(err)
         if on_progress:
             on_progress(len(staged), len(folders))
+    for i, s in enumerate(staged):
+        if isinstance(s, Staged) and s.held is None:    # a copy, which stays whatever Steam says
+            copies[i] = marks.add(s.target, favorites.get(folders[i]))
+    marks.write(wait=False)
     dropped = drop_subscriptions((workshop_id(s.source) for s in staged if isinstance(s, Staged)),
                                  unsubscribe_many)
-    return [s if isinstance(s, Exception) else _finish(s, dropped, recycle) for s in staged]
+    results = [s if isinstance(s, Exception) else _finish(s, dropped, recycle) for s in staged]
+    for i, result in enumerate(results):
+        if isinstance(result, str) and i not in copies:
+            copies[i] = marks.add(result, favorites.get(folders[i]))
+    marks.write()
+    for i, kept in copies.items():
+        if isinstance(results[i], str):
+            results[i] = kept
+        elif kept.note:
+            results[i] = OSError(f"{results[i]} ({kept.note})")
+    return results
 
 
 def move_to_reserve(folder: str, reserve: str, **options) -> str:

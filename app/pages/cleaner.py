@@ -17,10 +17,11 @@ from ..engines.wallpaper_delete import delete_wallpapers, permanently
 from ..services import begin
 from ..ui.kit import (
     ButtonsCell, Callout, Cell, CellButton, Checkbox, CheckCell, Column, ConfirmDialog, Dropdown, EmptyState,
-    GlassPanel, NavState, SecondaryButton, SegmentedControl, Table, TableBar, TableFooter, TableModel, TagsCell, format as fmt,
+    GlassPanel, NavState, SecondaryButton, SegmentedControl, Table, TableBar, TableFooter, TagsCell, format as fmt,
 )
 from . import on_steam_found
 from .base import Page
+from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites, carried_words
 from .folder_actions import delete_dialog, delete_tip, deleted_words, gone_where, open_in_explorer
 from .tracker import _Offload
 
@@ -44,11 +45,12 @@ TABLE_NAME = {"unavailable": "Unavailable wallpapers; click a row to open its fo
 KEPT = object()   # a worker's result for a wallpaper found in a playlist at delete time
 
 
-class WallpaperModel(TableModel):
+class WallpaperModel(FavoritesModel):
     def __init__(self, page):
         self.page = page
         super().__init__((Column("", 32, align="center", sortable=False),
-                          Column("Folder", thumb="rowxs", min_width=200), Column("Author", 150),
+                          Column("Folder", thumb="rowxs", min_width=theme.WALLPAPER_NAME_MIN, mark=True),
+                          Column("Author", 150),
                           Column("Type", 80), Column("Size", 100, mono=True, align="right"),
                           Column("Date", 136, mono=True), Column("Tags", theme.WALLPAPER_TAGS_WIDTH),
                           Column("Age", theme.WALLPAPER_AGE_WIDTH), Column("", 70, sortable=False)), parent=page)
@@ -58,7 +60,7 @@ class WallpaperModel(TableModel):
             return CheckCell(row.folder in self.page.selected, not self.page.scanning and not self.page.acting)
         column -= 1
         if column == 0:
-            return Cell(row.title, strong=True, sub=Path(row.folder).name)
+            return self.mark_cell(row, row.title, strong=True, sub=Path(row.folder).name)
         if column == 1:
             return row.author or fmt.DASH
         if column == 2:
@@ -102,10 +104,11 @@ class CleanerPage(Page):
     _open_failed = Signal(str)
     _action_progress = Signal(object, int, int)
 
-    def __init__(self, settings, services=None, config=None, parent=None):
+    def __init__(self, settings, services=None, config=None, parent=None, *, favorites=None):
         super().__init__(parent)
         self.settings, self.services = settings, services
         self.config = config if config is not None else Config(source="", destination="")
+        self.favorites = FavoriteMarks(favorites, self)
         self._offload = _Offload(self)
         self.scanning = self.acting = False
         self._started = False
@@ -159,13 +162,14 @@ class CleanerPage(Page):
         toolbar.add(self.reserve_selected)
         toolbar.add_stretch()
         self.refresh = SecondaryButton("Check again", icon="refresh")
-        self.refresh.clicked.connect(lambda: self.check(refresh=True))
+        self.refresh.clicked.connect(lambda: self.check(refresh=True) and self.favorites.refresh())
         toolbar.add(self.refresh)
         body.addWidget(toolbar)
         self.model = WallpaperModel(self)
         self.table = Table()
         self.table.setAccessibleName(TABLE_NAME["unavailable"])
         self.table.setModel(self.model)
+        self.favorites.attach(self.model, self.table)
         self.table.clicked.connect(self._open)
         self.table.activated.connect(self._open)
         self.table.action_clicked.connect(self._action)
@@ -180,6 +184,9 @@ class CleanerPage(Page):
         body.addWidget(self.footer)
         column.addWidget(card, 1)
         self._render()
+
+    def on_shown(self):
+        self.favorites.shown()
 
     def startup(self):
         """Called once by the live window, never by snapshots or start=False tests."""
@@ -222,6 +229,7 @@ class CleanerPage(Page):
         self.mode = mode
         self._rows, self._folders, self._checked = state["rows"], state["folders"], state["checked"]
         self.selected.clear()
+        self.model.release()
         self.problem.hide()
         self.intro.set_body(INTRO[mode])
         self.reserve_selected.setVisible(mode == "unavailable")
@@ -254,6 +262,7 @@ class CleanerPage(Page):
     def _source_chosen(self, *_):
         if self.mode == "outside":
             self.settings.set("cleaner", "outside_folder", self.source.currentData() or "")
+        self.model.release()
         self._filter()
 
     def _report_progress(self, done, total):
@@ -273,6 +282,7 @@ class CleanerPage(Page):
                                   + ("The previous results are still shown." if self._checked is not None else ""))
             self.problem.show()
         else:
+            self.model.release()
             self._rows, self._folders = result.rows, result.folders
             self._checked = len(result.rows) if self.mode == "outside" else result.checked
             self._fill_sources(self.source.currentData())
@@ -402,7 +412,7 @@ class CleanerPage(Page):
         if self._rotating():
             self._say("warn", "Wait for the rotation or reserve copy to finish before processing wallpapers.")
             return False
-        reserve = self.config.source
+        reserve, current = self.config.source, self.config.destination
         config_path = self.settings.get("tracker", "we_config", None)
         name =f"“{items[0].title}”" if len(items) == 1 else fmt.counted(len(items), "selected wallpaper")
         folders = [item.folder for item in items]
@@ -447,7 +457,7 @@ class CleanerPage(Page):
                    begin(self.key, f"Deleting {name}", activity="unavailable_delete"))
         run.update(done=0, total=len(items))
         mode = self.mode
-        def work():
+        def work(favorites):
             # An unreadable config.json raises here and fails the batch before any delete.
             kept = outside.playlisted_ids(config_path) if mode == "outside" else set()
             todo = [item.folder for item in items if Path(item.folder).name not in kept]
@@ -455,10 +465,19 @@ class CleanerPage(Page):
             def progress(done, _total):
                 self._action_progress.emit(run, skipped + done, len(items))
             # One Steam session for the whole selection (see wallpaper_delete).
-            answers = dict(zip(todo, engine.move_many(todo, reserve, on_progress=progress)
+            answers = dict(zip(todo, engine.move_many(todo, reserve, on_progress=progress, favorites=favorites,
+                                                             current=current)
                                if key == "reserve" else delete_wallpapers(todo, permanent=permanent, on_progress=progress)))
             return [(item, answers.get(item.folder, KEPT)) for item in items]
-        self._offload.run(work, lambda result: self._acted(items, key, result, run))
+        def start(favorites=None):
+            if favorites is not None:
+                run.update("Moving to the reserve")
+            self._offload.run(lambda: work(favorites), lambda result: self._acted(items, key, result, run))
+        if key == "reserve":
+            run.update(READING)
+            self.favorites.when_known(folders, start)
+        else:
+            start()
         return True
 
     def _answer(self, dialog):
@@ -466,9 +485,10 @@ class CleanerPage(Page):
 
     def _acted(self, items, key, results, run):
         self.acting = False
+        self.favorites.written()
         if isinstance(results, Exception):
             results = [(item, results) for item in items]
-        succeeded, kept = set(), set()
+        succeeded, kept, notes = set(), set(), []
         for item, result in results:
             if result is KEPT:
                 kept.add(item.folder)
@@ -477,22 +497,27 @@ class CleanerPage(Page):
                 tone, words = "danger", f"Could not process “{item.title}”: {result}"
             else:
                 succeeded.add(item.folder)
-                tone, words = ("ok", f"“{item.title}” is kept in the reserve: {result}") if key == "reserve" \
-                    else deleted_words(item.title, result)
-            run.log("error" if tone == "danger" else "info", words)
+                note = getattr(result, "note", "")
+                if note:
+                    notes.append(note)
+                tone, words = (("warn" if note else "ok",
+                                f"“{item.title}” is kept in the reserve: {result}" + (f"; {note}" if note else ""))
+                               if key == "reserve" else deleted_words(item.title, result))
+            run.log({"danger": "error", "warn": "warn"}.get(tone, "info"), words)
         # A wallpaper now in a playlist is no longer a candidate: its row goes too.
         self._rows = [r for r in self._rows if r.folder not in succeeded | kept]
         for parked in self._parked.values():    # a deleted folder is gone from the other tab too
             parked["rows"] = [r for r in parked["rows"] if r.folder not in succeeded]
         failed = len(items) - len(succeeded) - len(kept)
         if len(items) > 1:
-            tone = ("warn" if succeeded or kept else "danger") if failed else "ok"
+            tone = ("warn" if succeeded or kept else "danger") if failed else "warn" if notes else "ok"
             words = (f"{len(succeeded)} of {len(items)} wallpapers "
                      + ("moved to reserve." if key == "reserve" else "unsubscribed and deleted.")
+                     + carried_words(notes, self.title)
                      + (f" {len(kept)} now in a playlist, kept." if kept else "")
                      + (f" {failed} failed; see the Cleaner log." if failed else ""))
         run.update(done=len(items), total=len(items))
-        run.finish("problems" if failed and succeeded else "failed" if failed else "clean", words)
+        run.finish("failed" if failed and not succeeded else "problems" if failed or notes else "clean", words)
         self._filter()
         self._say(tone, words)
 
@@ -519,6 +544,7 @@ class CleanerPage(Page):
                                            8400000, datetime(2026, 11, 24, 9, 14))]
             self._checked = len(self._rows)
             self._fill_sources("")
+            self.favorites.use(FixtureFavorites(row.folder for row in self._rows[::2]))
             self._filter()
             return
         self._checked = 2400 if state in ("found", "empty") else None
@@ -536,4 +562,5 @@ class CleanerPage(Page):
                                        1243000000, datetime(2026, 10, 2, 17, 22))] if state == "found" else []
         self.problem.setVisible(state == "failed")
         self.problem.set_body("Check failed: Steam is unreachable. Try again when your connection returns.")
+        self.favorites.use(FixtureFavorites(row.folder for row in self._rows[::2]))
         self._filter()

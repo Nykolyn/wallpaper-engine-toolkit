@@ -123,10 +123,11 @@ need it — see [cycles](#cycles).
     actions](#a-rows-actions)).
 
   `~` marks a time rebuilt from file times or Wallpaper Engine's record.
-  Filter by title, jump to *Shown* or *Queue*.
+  Filter by title, show only the [favorites](#favorites), jump to *Shown* or *Queue*.
   Clicking a row opens Explorer on that wallpaper (see [watch out
   for](#watch-out-for)).
-- **Refresh now** looks at Wallpaper Engine at once and reads the list again;
+- **Refresh now** looks at Wallpaper Engine at once, reads the list again and
+  reads your [favorites](#favorites) from Steam;
   the table's ↻ reads the titles, the authors and the sizes again.
 
 ### Player controls
@@ -143,6 +144,31 @@ music player:
 The other monitors' cards have both in their ⋯ menu. They are off while
 Wallpaper Engine is not running. The [tray](tray.md) and the
 [widget](widget.md) offer the same.
+
+### Favorites
+
+The heart beside a title, and under a preview in the grid, says whether the
+wallpaper is a favorite: full, with the name lit, or hollow. A click on it
+changes that and never opens the folder; in the table **Ctrl+D** does it for the
+current row. The folder decides whose favorite it is, and the tool tip says so:
+
+- a **Workshop** wallpaper's is Steam's own, the one Wallpaper Engine shows. The
+  heart changes at the click and shows an arc until Steam has answered. If Steam
+  refuses, it goes back, and a message gives the reason and **Try again**;
+- any **other** folder's is kept by the Toolkit, in `data/favorites.sqlite`, and
+  is the one the [Rotator](rotator.md#favorites) shows.
+
+Steam's list is read in the background (about half a minute; Steam may show
+Wallpaper Engine as running meanwhile) shortly after the window opens, if it is
+more than a day old, and with **Refresh now**. If that fails, the last list stays,
+and a message says why after **Refresh now**; otherwise the status line does, when
+nothing else needs it, until a read succeeds. An empty list replaces one that has
+favorites only after **Refresh now**. Until the list has been
+read once, a Workshop wallpaper's heart is dotted and takes no click.
+
+**Favorites** beside the filter leaves only them and says how many the playlist
+has; the small heart in the **Wallpaper** title sorts by them. Both work as on the
+[Rotator](rotator.md#favorites): a click never moves a row here either.
 
 ### A row's actions
 
@@ -315,7 +341,9 @@ own notifications from the tray icon, so they have no buttons.
 
 The tray is kept light on purpose: it runs all day at below-normal priority. It
 imports none of the window's code, draws its menu without the stylesheet, and
-reads two small files in the data folder only when the menu opens.
+reads two small files in the data folder only when the menu opens. Only while a
+[widget](widget.md) is shown does it look for changed favorites, every two seconds
+and in the data folder too, and read Steam's list of them when it is a day old.
 
 ## Starting with Windows
 
@@ -755,12 +783,13 @@ the number that answers "when can I rotate?".
 | `data/wallpaper_timer.json` | the countdown, saved every 15 seconds |
 | `data/tracker.log` | every launch, whether the tray appeared, any crash |
 | `data/suite.json` under `tracker` | safety-check interval (`heartbeat`, seconds), `config.json` path, which monitor the icon shows |
+| `data/favorites.sqlite` | favorites: Steam's as last read, and the Toolkit's own |
 | `data/multipliers.json` | permanent reserve multipliers shared with Rotator, changed by the table's Multiplier select |
 
 It **reads** the Rotator's `history.json` to date a cycle and never writes to
 it. The tracker writes nothing back to Wallpaper Engine; rotations
 update its playlists (see [the Rotator](rotator.md#wallpaper-engines-playlist)).
-The page saves multiplier edits, renames folders in myprojects when you
+The page saves favorites and multiplier edits, renames folders in myprojects when you
 **Mark [protected]**, and recycles folders when you use **Delete**.
 
 ## Watch out for

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 from .base import Page
 
@@ -42,12 +42,14 @@ def on_steam_found(parent: QObject, handler: Callable[[], None]) -> QObject:
 
 def build_pages(window) -> list[Page]:
     from ..engines.rotator.config import Config
+    from ..favorites_service import FavoritesService
     from ..services.snapshot import RESERVE, ROTATION
     from ..engines.multipliers import MultiplierStore
     from .cleaner import CleanerPage
     from .reserve import ReservePage
     from .restore import RestorePage
     from .creator import CreatorPage
+    from .favorites_ui import FavoritesWatch
     from .overview import OverviewPage
     from .review import ReviewPage
     from .rotator import RotatorPage
@@ -63,10 +65,16 @@ def build_pages(window) -> list[Page]:
     # Tracker reads where myprojects is from it, for Mark [protected].
     config = Config.load()
     multipliers = MultiplierStore()
-    cleaner = CleanerPage(settings, services, config)
-    rotator_page = RotatorPage(config, services, multipliers=multipliers)
+    window.favorites = FavoritesService(window)
+    QCoreApplication.instance().aboutToQuit.connect(window.favorites.stop)
+    cleaner = CleanerPage(settings, services, config, favorites=window.favorites)
+    reserve_page = ReservePage(settings, services, config, favorites=window.favorites)
+    rotator_page = RotatorPage(config, services, multipliers=multipliers, favorites=window.favorites)
     creator_page = CreatorPage(settings, services, config, on_rebuild=rotator_page.rebuild_playlist)
-    tracker_page = TrackerPage(feed, services, settings=settings, config=config, multipliers=multipliers)
+    tracker_page = TrackerPage(feed, services, settings=settings, config=config, multipliers=multipliers,
+                               favorites=window.favorites)
+    window.favorites_watch = FavoritesWatch(window, window.favorites,
+                                            (rotator_page, tracker_page, cleaner, reserve_page))
     review_page = ReviewPage(settings, services)
     settings_page = SettingsPage(settings, config, feed=feed, services=services,
                                  on_review_settings=review_page.edit_settings,
@@ -103,4 +111,4 @@ def build_pages(window) -> list[Page]:
     on_steam_found(settings_page, steam_found)
     return [OverviewPage(services, feed, settings=settings), rotator_page, tracker_page,
             review_page, WidgetPage(settings, feed=feed), TrayPage(settings), cleaner, creator_page,
-            ReservePage(settings, services, config), RestorePage(settings), settings_page]
+            reserve_page, RestorePage(settings), settings_page]

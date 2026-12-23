@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from app import desktop_widget as drawing, theme  # noqa: E402
+from app import desktop_widget as drawing, theme, widget_glass as glass  # noqa: E402
 from app.desktop_widget import DesktopWidget  # noqa: E402
 from app.engines.wallpaper_timer import Countdown  # noqa: E402
 from app.settings import Settings  # noqa: E402
@@ -71,7 +71,7 @@ for size in (112, 144, 176):
     p.seen, p.percent = 10, 50
     clock.running = 150
     widget.render([p], {"Monitor1": clock}, p)
-    back, _front = drawing._rectangle_rects(size)
+    back, _front = glass.lenses(size)
     # Above the front lens and clear of the percentage: the rear fills from the left.
     y = round(back.top() + back.height() * .45)
     check(f"{size}: rear playlist fills its lens from the left to fifty percent",
@@ -94,17 +94,13 @@ for size in (112, 144, 176):
     for channel in ("playlist", "wallpaper"):
         images = []
         for fraction in (0, .01, .99, 1):
-            image = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
-            image.fill(Qt.transparent)
-            painter = QPainter(image)
-            painter.setRenderHint(QPainter.Antialiasing)
-            drawing._rectangles(painter, size, fraction if channel == "playlist" else .5,
-                                fraction if channel == "wallpaper" else .5,
-                                "50%", "5:00", QColor("#4C8DFF"), QColor("#22C3B0"))
-            painter.end()
-            images.append(image)
-        check(f"{size}: first percent of {channel} progress is visible", images[0] != images[1])
-        check(f"{size}: {channel} only looks complete at 100 percent", images[2] != images[3])
+            shares = (fraction, .5) if channel == "playlist" else (.5, fraction)
+            images += [glass.Glass(glass.Look("rectangles", size, lit, "running", shares), 1).still(
+                glass.Living()).toImage() for lit in (False, True)]
+        check(f"{size}: first percent of {channel} progress is visible, on a favorite too",
+              images[0] != images[2] and images[1] != images[3])
+        check(f"{size}: {channel} only looks complete at 100 percent",
+              images[4] != images[6] and images[5] != images[7])
 
 actual_text = QPainter.drawText
 drawn = []
@@ -144,7 +140,7 @@ white.fill(Qt.white)
 painter = QPainter(white)
 painter.drawImage(0, 0, image)
 painter.end()
-_back, front = drawing._rectangle_rects(144)
+_back, front = glass.lenses(144)
 # The unfilled right of the front lens, below the timer and clear of the rim.
 lens = white.pixelColor(round(front.right() - front.width() * .12), round(front.bottom() - front.height() * .2))
 check("white timer over the lens stays readable on a white desktop",

@@ -37,6 +37,7 @@ os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 # The labels carry ≈, ~, · and —, which a Windows console's code page (cp1252
 # on CI) cannot always print; a check must not fail for the way its name is shown.
 sys.stdout.reconfigure(errors="replace")
@@ -64,6 +65,7 @@ from app.services import snapshot as snapshot_module                     # noqa:
 from app.settings import Settings                                        # noqa: E402
 from app.tracker_feed import TRAY_MUTEX, tray_running                    # noqa: E402
 from app.ui.kit import Callout, MonitorCard, MonitorView, NavState, format as fmt   # noqa: E402
+from fake_favorites import FakeFavorites                                 # noqa: E402
 
 theme.apply(app)
 animations.ENABLED = True
@@ -930,6 +932,10 @@ said = fixture_page.texts()
 check("tracking is frame 02: 4 / 201, 26 min left, a second monitor",
       said["lead"]["count"] == "4 / 201" and said["lead"]["facts"].split(" | ")[1] == "26 min"
       and said["summaries"][0]["name"] == "Monitor2" and said["lead"]["chip"] == "KNOWN")
+fixture_marks = [fixture_page.model.cell(r, 1).mark for r in fixture_page.model.items()]
+check("its playlist has favorites, among the shown and the queued, and says how many",
+      set(fixture_marks) == {"on", "off"} and "on" in fixture_marks[:4]
+      and fixture_page.favorites.button.note() == str(fixture_marks.count("on")))
 check("its table: four shown, the rest queued", fixture_page.model.group_note(
     fixture_page.model.group_rows()[0]) == "4 of 201")
 
@@ -1291,6 +1297,8 @@ class WindowFeed(Feed):
 History([RunRecord("active-quota", "2026-10-12 10:00:00", ["w_quota"])]).save()
 window_settings = Settings({})
 window_services = services_module.Services(data_dir=TMP / "data", settings=window_settings)
+from app import favorites_service                           # noqa: E402
+favorites_service.FavoritesService = FakeFavorites          # build_pages gives the window this one
 window = MainWindow(settings=window_settings, feed=WindowFeed(), services_=window_services,
                     start=False, initial="tracker")
 window.move(300, 200)
@@ -1403,6 +1411,303 @@ check("repaired metadata restores the multiplier and its remainder", wait_for(
     lambda: tracker_in_window.model.quota_ready)
     and tracker_in_window.model.cell(quota_row, MULTIPLIER).value == 123456
     and tracker_in_window.model.cell(quota_row, REMAINING) == "123455")
+
+# ---- favorites, in both pages of one window ------------------------------------------------
+
+print("-- favorites --")
+from app.pages.favorites_ui import SETTLE_MS                               # noqa: E402
+
+SETTLED = SETTLE_MS + 150         # ms by which the counts and the filter have followed a change
+service = window.favorites
+rotator_in_window.config.destination = str(MYP)
+rotator_in_window._set_roots()
+OWN, SUBSCRIBED = MYP / "w_quota", TMP / "431960" / "1700000099"
+fav_rows = [PlaylistRow(entry(OWN), "shown", 1, folder=str(OWN), title="Harbour Lights", on_screen=True),
+            PlaylistRow(entry(SUBSCRIBED), "queue", 2, folder=str(SUBSCRIBED), title="Paper Cranes"),
+            PlaylistRow("", "queue", 3, folder="", title="Lost"),
+            PlaylistRow(entry(MYP / "w_tide"), "queue", 4, folder=str(MYP / "w_tide"), title="Tide")]
+service.on = {("steam", "1700000099"), ("local", "w_tide")}
+tracker_in_window._show_rows("", fav_rows, False, NOW)
+tracker_in_window._stack.setCurrentWidget(tracker_in_window.content)     # no monitor, so no table
+service.calls.clear()
+fav_model, fav_table = tracker_in_window.model, tracker_in_window.table
+revealed: list = []
+tracker_page.reveal = lambda item: revealed.append(item)
+
+
+def toggled() -> list[str]:
+    return [call[1] for call in service.calls if call[0] == "toggle"]
+
+
+def fav_titles() -> list[str]:
+    return [fav_model.item_at(r).title for r in range(fav_model.rowCount())
+            if fav_model.item_at(r) is not None]
+
+
+def fav_marks() -> list[str]:
+    return [fav_model.cell(row, 1).mark for row in fav_rows]
+
+
+def fav_click(row: PlaylistRow, view=None) -> int:
+    """A click on a row's heart, in the table or on its card."""
+    view = view or fav_table
+    at = fav_model.row_of_item(fav_rows.index(row))
+    if view is fav_table:
+        view.scrollTo(fav_model.index(at, 1))
+        view.horizontalScrollBar().setValue(0)
+        box = view.mark_box(1, view.rowViewportPosition(at) + view.rowHeight(at) / 2)
+    else:
+        view.scroll_to_row(at)
+        app.processEvents()
+        box = view.mark_box(at)
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=box.center().toPoint())
+    return at
+
+
+check("a playlist row's mark is its folder's; a row with no folder is unknown",
+      fav_marks() == ["off", "on", "unknown", "on"])
+fav_table.grab()
+check("and has no quota either: the row is painted with dashes, and sorts",
+      fav_model.quota is not None
+      and [fav_model.cell(fav_rows[2], c) for c in (MULTIPLIER, REMAINING)] == [fmt.DASH] * 2
+      and isinstance(fav_model.sort_key(fav_rows[2], REMAINING), int)
+      and PlaylistModel.quota_name(PlaylistRow("", "queue", 1, folder=".")) == "")
+check("the tool tip says where the mark is kept",
+      fav_model.cell(fav_rows[0], 1).mark_tip == "Add to favorites (kept by the Toolkit)"
+      and fav_model.cell(fav_rows[1], 1).mark_tip == "Remove from favorites (saved in Steam)")
+check("the button counts the playlist's favorites",
+      wait_for(lambda: tracker_in_window.favorites.button.note() == "2"))
+at = fav_click(fav_rows[0])
+check("a click on the heart changes the mark, plays, and opens no folder",
+      toggled() == [str(OWN)] and revealed == [] and fav_marks()[0] == "on"
+      and (fav_table.mark_change(at) or ("",))[0] == "add")
+rotator_current = rotator_in_window.models["current"]
+check("and the same folder in the Rotator's Current has it too",
+      rotator_current.cell("w_quota", 0).mark == "on")
+service.calls.clear()
+fav_click(fav_rows[2])
+check("an unknown mark takes no click, nor does its row", toggled() == [] and revealed == [])
+service.unread = True
+service.changed.emit()
+check("with Steam's list never read, a Workshop wallpaper is unknown and a local one is not",
+      fav_marks() == ["on", "unknown", "unknown", "on"]
+      and wait_for(lambda: tracker_in_window.favorites.button.note() == "")
+      and "Steam's list has not been read" in tracker_in_window.favorites.button.toolTip())
+service.unread = False
+service.changed.emit()
+
+tracker_in_window.view.set_current_index(1)
+wait_for(lambda: tracker_in_window.grid.visible_rows(), 1000)
+at = fav_click(fav_rows[3], tracker_in_window.grid)
+check("a card's heart does the same", toggled() == [str(MYP / "w_tide")]
+      and fav_marks()[3] == "off" and revealed == []
+      and (tracker_in_window.grid.mark_change(at) or ("",))[0] == "remove")
+tracker_in_window.view.set_current_index(0)
+
+tracker_in_window.favorites.button.click()
+check("Favorites leaves the playlist's favorites", fav_titles() == ["Harbour Lights", "Paper Cranes"])
+tracker_in_window.filter.setText("crane")
+check("together with the title", fav_titles() == ["Paper Cranes"])
+fav_click(fav_rows[1])
+wait_for(lambda: False, SETTLED)
+check("a heart removed leaves its row until the filter is used again",
+      fav_titles() == ["Paper Cranes"] and fav_marks()[1] == "off")
+tracker_in_window.filter.setText("")
+check("and then takes it away", fav_titles() == ["Harbour Lights"])
+tracker_in_window.filter.setText("nowhere")
+check("a title nothing matches is said", fav_titles() == []
+      and fav_model.empty_text == "No wallpaper matches this filter.")
+tracker_in_window.filter.setText("")
+window.show_page("rotator", animate=False)
+service.toggle(str(SUBSCRIBED))
+service.toggle(str(OWN))
+service.toggle(str(OWN))
+service.toggle(str(MYP / "w_tide"))
+service.toggle(str(OWN))
+wait_for(lambda: False, SETTLED)
+window.show_page("tracker", animate=False)
+tracker_in_window._stack.setCurrentWidget(tracker_in_window.content)
+check("clicks made on another page are all in the list when this one is shown",
+      wait_for(lambda: fav_titles() == ["Paper Cranes", "Tide"])
+      and tracker_in_window.favorites.button.note() == "2")
+service.on = {("local", "w_quota")}
+service.changed.emit()
+wait_for(lambda: fav_titles() == ["Harbour Lights"])
+tracker_in_window.favorites.button.click()
+
+tracker_in_window.view.set_current_index(1)
+many = [PlaylistRow(entry(MYP / f"w_{n}"), "queue", n, folder=str(MYP / f"w_{n}"), title=f"Tide {n}")
+        for n in range(1, 80)]
+many[0].on_screen = True            # selected again each time, which scrolls to it
+tracker_in_window._show_rows("", many, False, NOW)
+grid_bar = tracker_in_window.grid.verticalScrollBar()
+wait_for(lambda: grid_bar.maximum() > 900, 2000)
+grid_bar.setValue(700)
+tracker_in_window._apply_filter()
+kept = [grid_bar.value()]
+tracker_in_window._show_rows("", many, False, NOW)
+kept.append(grid_bar.value())
+app.processEvents()
+check(f"the grid keeps its place when its rows are put in order again ({kept})",
+      kept == [700, 700] and grid_bar.value() == 700)
+other = [PlaylistRow(entry(MYP / f"v_{n}"), "queue", n, folder=str(MYP / f"v_{n}"), title=f"Dune {n}",
+                     on_screen=n == 70) for n in range(1, 80)]
+tracker_in_window._show_rows("Monitor2", other, False, NOW)
+app.processEvents()
+check("another monitor's playlist opens at the wallpaper on its screen",
+      fav_model.row_of_item(69) in tracker_in_window.grid.visible_rows())
+grid_bar.setValue(0)
+tracker_in_window._show_rows("Monitor2", other, False, NOW)
+check("and once scrolled away from it, stays where it is", grid_bar.value() == 0)
+tracker_in_window.view.set_current_index(0)
+tracker_in_window._show_rows("", fav_rows, False, NOW)
+
+fav_model.deleting.add(tracker_page.folder_key(str(OWN)))
+service.calls.clear()
+fav_click(fav_rows[0])
+check("a folder being deleted keeps its mark and takes no click",
+      toggled() == [] and fav_marks()[0] == "on"
+      and fav_model.cell(fav_rows[0], 1).mark_tip == "Deleting it…")
+fav_model.deleting.clear()
+
+for n, row in enumerate(fav_rows):
+    row.size = (n + 1) * 1_000_000
+service.on = {("local", "w_tide"), ("steam", "1700000099")}
+fav_table.sort_by(tracker_page.SIZE, Qt.AscendingOrder)
+fav_table.sort_by_mark()
+tracker_in_window._items_sized({tracker_page.folder_key(str(MYP / "w_tide")): 1})
+check("a size measured later is put in order within the marks",
+      fav_titles() == ["Harbour Lights", "Tide", "Paper Cranes", "Lost"]
+      and fav_model.mark_order() == Qt.AscendingOrder)
+fav_table.sort_by(-1)
+
+print("-- what Steam would not do, said once --")
+
+
+def toasts() -> list:
+    return [t for t in window.toasts.toasts() if not t.leaving()]
+
+
+window.toasts.clear()
+service.refuse(str(OWN), "a made-up reason")
+said = [t.text() for t in toasts()]
+check("a local change that could not be saved does not blame Steam", len(said) == 1
+      and said[0].startswith("The change was not saved. “Harbour Lights” is ")
+      and said[0].endswith("a made-up reason."))
+window.toasts.clear()
+fav_click(fav_rows[1])
+service.refuse(str(SUBSCRIBED), "Steam is not running")
+check("a refusal is one toast with the title, the reason and Try again",
+      [(t.text(), t.action_text()) for t in toasts()]
+      == [("Steam refused the change. “Paper Cranes” is still a favorite. Steam is not running.",
+           "Try again")])
+service.calls.clear()
+again = toasts()[0]
+again._act()
+check("Try again asks for the change again", toggled() == [str(SUBSCRIBED)])
+service.calls.clear()
+service.refuse(str(SUBSCRIBED), "Steam is not running")
+again = toasts()[-1]
+service.toggle(str(SUBSCRIBED))
+service.calls.clear()
+again._act()
+check("but does not undo a change made since", toggled() == [])
+window.toasts.clear()
+service.unread = True
+service.refused.emit(str(SUBSCRIBED), "Steam is not running")
+check("with the mark not known any more, it claims nothing and offers nothing",
+      [(t.text(), t.action_text()) for t in toasts()]
+      == [("Steam refused the change of “Paper Cranes”. Steam is not running.", "")])
+service.unread = False
+window.toasts.clear()
+window.show_page("overview", animate=False)
+service.copies_marked.emit(4997)
+check("the old copies' new hearts are said, on whatever page is open",
+      [t.text() for t in toasts()]
+      == [f"4{fmt.NBSP}997 copies of your Steam favorites are marked"])
+window.toasts.clear()
+service.copies_failed.emit("the file is in use")
+check("a failure to mark them is one quiet line, not a message",
+      toasts() == [] and window.status_binding._note
+      == "The old copies got no hearts: the file is in use")
+window.status_binding.set_note("")
+service.refuse(str(SUBSCRIBED), "Steam is not running")
+check("with neither page on screen it is still said, once, with the title",
+      len(toasts()) == 1 and "“Paper Cranes”" in toasts()[0].text())
+window.toasts.clear()
+
+print("-- reading Steam's list --")
+watch = window.favorites_watch
+check("away from both pages, nobody asks for the other process's changes",
+      wait_for(lambda: not watch._timer.isActive(), 1000))
+service.calls.clear()
+window.show_page("rotator", animate=False)
+check("a page that comes on screen does, and one timer goes on asking for both",
+      wait_for(lambda: watch._timer.isActive(), 1000) and ("poll",) in service.calls)
+window.show_page("tracker", animate=False)
+wait_for(lambda: False, 50)
+service.calls.clear()
+watch._timer.timeout.emit()
+check("on either page", watch._timer.isActive() and service.calls == [("poll",)])
+window.showMinimized()
+check("not while the window is minimised", wait_for(lambda: not watch._timer.isActive(), 1000))
+service.calls.clear()
+window.showNormal()
+check("and at once when it is back", wait_for(lambda: watch._timer.isActive(), 1000)
+      and ("poll",) in service.calls)
+
+stood = window.status.text()
+service.read_failed.emit("Steam is not running")
+check("a read in the background that fails is a line, not a toast", toasts() == []
+      and window.status.text() == "Steam's favorites were not read: Steam is not running")
+service.read_done.emit()
+check("which the next good read takes away", window.status.text() == stood)
+service.read_failed.emit("Steam is not running")
+service.changed.emit()
+check("another change does not", window.status.text().startswith("Steam's favorites were not read"))
+service.read_at += 60
+service.changed.emit()
+check("but the tray's good read does", window.status.text() == stood)
+service.copies_failed.emit("the file is in use")
+service.read_at += 60
+service.changed.emit()
+check("and that one leaves another line alone", window.status.text().startswith("The old copies got no hearts"))
+window.status_binding.set_note("")
+job = services_module.begin("rotator", "Run 40", activity="run")
+service.read_failed.emit("Steam is not running")
+check("it waits while something runs", window.status.state() == "running")
+job.finish("clean", "done")
+window.show_page("rotator", animate=False)
+window.show_page("tracker", animate=False)
+check("and is said once the line is idle", window.status.state() == "idle"
+      and window.status.text().startswith("Steam's favorites were not read"))
+service.read_done.emit()
+stood = window.status.text()
+service.calls.clear()
+tracker_in_window.read_again()
+check("reading the titles again is no reason to ask Steam", ("refresh", True) not in service.calls)
+tracker_in_window.refresh()
+check("Refresh now reads Steam's list too", ("refresh", True) in service.calls)
+rotator_in_window.favorites.refresh()
+service.read_failed.emit("Steam is not running")
+check("and says so once when it cannot, however many pages asked, and not in the line too",
+      [(t.variant(), t.text()) for t in toasts()]
+      == [("warn", "Steam's favorites were not read: Steam is not running.")]
+      and window.status.text() == stood)
+window.toasts.clear()
+tracker_in_window.refresh()
+service.read_done.emit()
+service.read_failed.emit("Steam is not running")
+check("a good read ends the asking: a later failure in the background is a line again", toasts() == []
+      and window.status.text().startswith("Steam's favorites were not read"))
+service.read_done.emit()
+service.problem = "favorites.sqlite could not be used: file is not a database"
+service.changed.emit()
+service.changed.emit()
+check("a favorites file that cannot be read is said once, in warn", len(toasts()) == 1
+      and toasts()[0].variant() == "warn" and "favorites.sqlite" in toasts()[0].text()
+      and set(fav_marks()) == {"unknown"})
+service.problem = ""
 window.close()
 
 host.close()

@@ -131,7 +131,8 @@ So the page offers two routes, chosen under **Subscribe by** in
 
 - **Steam directly** — the same call, from this window. One click and the
   wallpaper is on its way. The process declares app id 431960 while the API is
-  open, so it is opened for one action and closed again.
+  open, so it is opened for one action and closed again; Steam goes on counting the
+  window as Wallpaper Engine until you close it.
 
   Valve does not sanction using an app id you do not own. This is not a
   licensing or safety problem — the account, the machine and the copy of

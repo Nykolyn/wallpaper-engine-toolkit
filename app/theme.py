@@ -64,11 +64,39 @@ TOKENS: dict[str, str] = {
     "surface.console": "rgba(6,8,12,.72)",
     "surface.overlay": "rgba(18,22,30,.94)",    # dialog, toast
     "widget.glass": "rgba(24,30,40,.87)",       # desktop glass, readable over bright wallpapers
-    "widget.lens": "rgba(56,60,66,.72)",        # compact lenses: lighter neutral smoke, as in the mock-ups
+    "widget.panelEdge": "rgba(255,255,255,.30)",
+    "widget.lens": "rgba(28,31,38,.87)",        # the smoke of a lens, and of a favorite's
+    "widget.lit": "rgba(68,19,41,.94)",
     "widget.outer": "#C3D2ED",
     "widget.inner": "#C5A6E8",
-    "widget.edge": "rgba(255,255,255,.32)",
     "widget.track": "rgba(255,255,255,.10)",
+    "widget.gloss": "rgba(255,255,255,.10)",    # the highlight along the front lens
+    "widget.rest": "rgba(8,6,16,.09)",          # what a fill has not reached: its edge holds on any hue
+    "widget.edge": "rgba(255,255,255,.34)",     # the rim: a hairline, on a favorite's band of rose
+    "widget.edge.lit": "rgba(255,224,234,.32)",
+    "widget.edge.unknown": "rgba(221,229,243,.85)",      # and broken while the favorite is not known
+    "widget.row.edge": "rgba(238,140,174,.70)",          # the edge of a favorite's row
+    "widget.row.unknown": "rgba(195,210,237,.34)",
+    "widget.row.note": "#DDC9D5",               # the small print on it
+    "widget.text.edge": "rgba(0,0,0,.40)",      # under every word, 1 px down
+    # The light in the glass: three hues of one luminance, so that what travels is
+    # colour, not brightness. A favorite's, then the others'; `.deep` is what they
+    # sink towards in a row, which is large.
+    "widget.tide.coral": "#9D3436",
+    "widget.tide.rose": "#9D1E59",
+    "widget.tide.plum": "#86267E",
+    "widget.tide.warmDeep": "#341022",
+    "widget.tide.teal": "#175E85",
+    "widget.tide.indigo": "#384AB0",
+    "widget.tide.lilac": "#553E9F",
+    "widget.tide.coolDeep": "#181E2C",
+    # The heart, with a dark edge round it so that it never needs the wallpaper's help.
+    "widget.heart": "#FF86B0",
+    "widget.heart.edge": "#FFE0EA",
+    "widget.heart.key": "rgba(12,10,18,.62)",
+    "widget.heart.over": "rgba(255,255,255,.14)",        # the place around it, under the pointer
+    "widget.heart.ink": "#3A0F22",              # the "!" on a full one
+    "widget.focus.edge": "#0B0D12",             # the dark line under the keyboard's ring
     "surface.popup": "rgba(18,22,30,.97)",      # menu, dropdown, tool tip
     "surface.note": "rgba(255,255,255,.04)",    # a neutral Callout
     "surface.tile": "rgba(255,255,255,.05)",    # an EmptyState's icon tile
@@ -122,6 +150,17 @@ TOKENS: dict[str, str] = {
     "danger.line": "rgba(255,107,107,.45)",
     "info.line": "rgba(127,178,255,.40)",
 
+    # A favorite: its heart and the edge of its preview, the light behind its name,
+    # the name, and a control that shows favorites only. `favorite.off` is the
+    # hollow heart of the rest. The two hearts are a step lighter than the mock-up
+    # drew them, to stay 3:1 on a row under the pointer (test_theme.py).
+    "favorite": "#FF92B8",
+    "favorite.light": "#FF86B0",
+    "favorite.name": "#FFD3E2",
+    "favorite.soft": "rgba(255,134,176,.16)",
+    "favorite.line": "rgba(255,134,176,.6)",
+    "favorite.off": "#98A1B3",
+
     # the log console
     "console.text": "#D3D9E3",
     "console.dim": "#98A1B3",
@@ -167,6 +206,17 @@ GRADIENTS: dict[str, tuple[tuple[float, str], ...]] = {
     # linear-gradient(180deg, ...), the sidebar
     "nav.gradient": ((0.0, "rgba(255,255,255,.115)"), (0.48, "rgba(255,255,255,.05)"),
                      (1.0, "rgba(255,255,255,.015)")),
+    # linear-gradient(180deg, ...), the light from above on the widget's panel and lenses
+    "widget.panelSheen": ((0.0, "rgba(255,255,255,.12)"), (0.5, "rgba(255,255,255,.02)"),
+                          (1.0, "rgba(255,255,255,0)")),
+    "widget.sheen": ((0.0, "rgba(255,255,255,.08)"), (0.5, "rgba(255,255,255,.02)"),
+                     (1.0, "rgba(255,255,255,0)")),
+    # radial-gradients from the heart: in a favorite's lens, its rim and its row
+    "widget.glow": ((0.0, "rgba(181,58,106,.30)"), (0.38, "rgba(152,50,92,.18)"),
+                    (1.0, "rgba(122,42,76,.08)")),
+    "widget.rim": ((0.0, "#FFC6DA"), (0.5, "#EE8CAE"), (1.0, "#A9587A")),
+    "widget.rowGlow": ((0.0, "rgba(200,66,116,.38)"), (0.45, "rgba(180,62,106,.20)"),
+                       (1.0, "rgba(150,50,90,.08)")),
     # linear-gradient(180deg, ...), the tile behind the app's mark
     "brand.tile": ((0.0, "#34425F"), (1.0, "#151A24")),
 }
@@ -276,7 +326,7 @@ def gradient(name: str, rect: QRectF) -> QLinearGradient:
         half = (abs(rect.width() * dx) + abs(rect.height() * dy)) / 2
         c = rect.center()
         grad = QLinearGradient(c - QPointF(dx, dy) * half, c + QPointF(dx, dy) * half)
-    elif name in ("nav.gradient", "brand.tile"):
+    elif name in ("nav.gradient", "brand.tile", "widget.panelSheen", "widget.sheen"):
         grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
     else:
         raise KeyError(f"no linear gradient {name!r}")
@@ -761,6 +811,7 @@ THUMB_GAP = 9            # a thumb to the text beside it
 # 1 280 px the Tracker's playlist has 199 px for a thumb and its title, the Rotator's
 # reserve 157; from about 1 400 px both draw the whole 200.
 THUMB_NARROWER = {"row": "rowsm", "rowsm": "rowxs"}
+TABLE_EMPTY = 120        # the height an empty table's words are centred in
 TABLE_WORDS_MIN = 80
 
 PROGRESS_HEIGHTS = (3, 4, 5, 6, 8)
@@ -806,6 +857,34 @@ TABLE_DISC = 18          # a DiscCell's disc
 TABLE_SPINNER = 14       # a BusyCell's ring
 TABLE_BUTTONS_GAP = 4    # between a ButtonsCell's glyph buttons
 DISC_GLYPH = 0.6         # a disc's glyph, as a share of the disc
+
+MARK = 28                # the favorite heart's square, all of it clickable
+MARK_GAP = (5, 3)        # the preview to the mark, the mark to the words
+MARK_GLYPH = 17          # the heart in it
+MARK_PRESSED = 0.88      # the heart's size while held
+MARK_RING = (22.75, 1.8, 115)   # the arc of a change being saved: diameter, stroke, degrees
+MARK_BANG = 12           # the "!" of a change Steam refused
+MARK_SHAKE = 3           # how far that shakes the mark, each way
+MARK_NAME_DIM = 0.75     # a favorite's name on a dimmed row, over DIM_OPACITY
+MARK_SORT = (36, 13)     # the header's heart that sorts: its button, the heart
+# The light behind a favorite's name: (where across the cell, `favorite.light` at this opacity)
+MARK_WASH = ((0.0, 0.2), (0.45, 0.15), (1.0, 0.0))
+MARK_WASH_EDGED = ((0.0, 0.2), (1.0, 0.0))      # on a row with an edge of its own, from the mark
+MARK_WASH_CARD = ((0.0, 0.2), (1.0, 0.08))
+MARK_WASH_IN = 40        # px it takes to rise where it does not begin at the row's own edge
+MARK_WASH_IN_EDGED = 24
+MARK_FRONT = 80          # px over which the light's front fades while it spreads
+
+SPLIT_GAP = 7            # the split of a batch: between its bar and its rows
+SPLIT_BAR = 28           # the bar with its edges, which are taller than it
+SPLIT_TRACK = 20
+SPLIT_GRIP = 6           # an edge's width, and while it is held or has the keyboard
+SPLIT_GRIP_HELD = 8
+SPLIT_GLYPH = 13         # the heart in the favorites' part
+SPLIT_SIGN = 14          # the heart and the × before the two names
+SPLIT_FIELD = 40         # a share's number, up to four digits
+SPLIT_SEGMENT_PAD = 6    # "% | number", tighter than a SegmentedControl on its own
+SPLIT_OUTCOME = 48       # "= 1 000", at least
 
 LIST_ROW_PAD = (8, 11)
 LIST_ROW_GAP = 11
@@ -948,6 +1027,7 @@ RESIZE_BORDER = 6             # how close to the edge the pointer resizes the wi
 LOADING_MARK = 48
 LOADING_SETTLE = 16
 LOADING_FALLBACK = 1500
+FAVORITES_READ_DELAY = 4000     # ms from the pages to the look whether Steam's favorites are a day old
 
 SIDEBAR_PAD = (12, 10)        # vertical, horizontal
 SIDEBAR_ITEMS = 246           # the items' width
@@ -1016,6 +1096,7 @@ TRACKER_COLUMNS = {"number": 32, "type": 48, "size": 60, "shown": 64, "state": 6
 
 CREATOR_SIDE = 330
 WALLPAPER_TAGS_WIDTH = 110
+WALLPAPER_NAME_MIN = 227      # the name's column at its narrowest: a 72 px preview, the heart, 119 px of words
 WALLPAPER_AGE_WIDTH = 100
 CREATOR_COLUMNS = (18, None, 110, 86, 58, 70)
 CREATOR_RESULT_COLUMNS = (None, 110, 84)
@@ -1032,6 +1113,7 @@ TABLE_PROGRESS_SWEEP = .35
 ROTATOR_SIDE = 330            # the left column: the next run, the run under way, its result
 ROTATOR_PANEL_GAP = 11        # a left panel's parts
 ROTATOR_FIELDS_GAP = 7        # FOLDERS: its overline and the two fields
+ROTATOR_STEPS_MIN = 40        # What a run does, scrolling, in a window too short for all of it
 RUN_PANEL_GAP = 12            # the run and result panels' parts
 RUN_HEAD_GAP = 9              # the pulse or the disc to the panel's title
 RUN_FIGURE_GAP = 14           # the ring to the count beside it
@@ -1244,6 +1326,7 @@ QAbstractSpinBox {
     $(font:type.mono)
     font-size: 9pt;
 }
+QAbstractSpinBox[bare="true"] { padding: 5px 2px; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border;
     width: 20px;

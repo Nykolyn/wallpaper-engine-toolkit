@@ -20,9 +20,9 @@ that every process it starts inherits:
 
 PyInstaller's advice is to clear the DLL directory before starting another
 program and to take the bundle's paths out of ``PATH``. Everything the toolkit
-starts that is not the toolkit goes through here. The one exception is
-``window_instance.launch``: it starts the toolkit itself, which wants exactly
-this setup, and its own bootloader sets it up again anyway.
+starts that is not the toolkit goes through here. The exceptions are
+``window_instance.launch`` and ``engines/steam_child.py``: they start the toolkit
+itself, which wants exactly this setup, and its own bootloader sets it up again anyway.
 
 The DLL directory is not cleared for good at start-up, although that would be
 simpler. The toolkit's own imports can still depend on it after start-up, which

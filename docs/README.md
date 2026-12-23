@@ -38,14 +38,14 @@ still beside the word "working".
 | Page | What it is for | Reach for it when |
 |---|---|---|
 | [Overview](overview.md) | The loop at a glance: the reserve, what is in rotation, the playlist's count and what is new since the last review; what each tool is doing; recent activity; the monitors and the newest log lines. | You open the window. |
-| [Rotator](rotator.md) | Selects distinct wallpapers by remaining multiplier quota, moves them between a reserve and `myprojects`, and rebuilds the playlist. | Your library is far larger than one playlist, and you cycle through it. |
-| [Tracker](tracker.md) | Reports how far Wallpaper Engine has got through the active playlist. | You want to know when the playlist is finished, so the next rotation is due. |
+| [Rotator](rotator.md) | Selects distinct wallpapers by remaining multiplier quota, moves them between a reserve and `myprojects`, and rebuilds the playlist. Each batch keeps a share for your favorites and for those with a Multiplier. | Your library is far larger than one playlist, and you cycle through it. |
+| [Tracker](tracker.md) | Reports how far Wallpaper Engine has got through the active playlist, and shows and changes which wallpapers are favorites. | You want to know when the playlist is finished, so the next rotation is due. |
 | [Review](review.md) | Groups the week's new wallpapers by author, and says what each has published since you last looked. | You triage new wallpapers weekly and care who made them. |
 | [Cleaner](cleaner.md) | Finds downloaded Workshop wallpapers whose Steam records are unavailable, with a count beside the menu entry; and subscribed wallpapers in no playlist. | You want to inspect them, keep them in the reserve or unsubscribe and recycle them — or drop the new wallpapers you did not keep. |
 | [Creator](creator.md) | Turns video clips into Wallpaper Engine projects, **no preview needed** — it renders one from the video. | You have a folder of clips and want them usable as wallpapers now. |
 | [To reserve](reserve.md) | Lists active, downloaded subscriptions missing from the reserve and copies all or selected wallpapers. | You want to keep copies without changing subscriptions. |
 | [Restore](restore.md) | Puts back a playlist pass Wallpaper Engine threw away, by button or automatically per monitor. | Wallpaper Engine started a half-shown playlist over. |
-| [Widget](widget.md) | Playlist progress and countdowns on the desktop, compact or for all monitors. | You want the count visible with the main window closed. |
+| [Widget](widget.md) | Playlist progress, countdowns and the favorite's heart on the desktop, compact or for all monitors. | You want the count visible with the main window closed. |
 | [Tray](tray.md) | Rectangle colors and independent wallpaper/playlist progress. | You want to customize the tray icon. |
 | [Settings](settings.md) | The folders, Wallpaper Engine's settings file, counting in the background, the Steam key, and the selfcheck. | Setting up, or when a folder moves. |
 
@@ -75,6 +75,9 @@ Rotation writes to Wallpaper Engine — see
 `config.json` and the files in `bin/`; it never changes them, except that the
 tray removes a `playliststatetime.bin` saved before this boot (see
 [the Tracker](tracker.md)). Rotation moves
-*your* folders between *your* directories. The one action that reaches outside the machine is
-subscribing to a workshop item, which is a deliberate click in the
-[gallery](gallery.md#subscribing).
+*your* folders between *your* directories. Three actions change something outside the machine,
+in your Steam account, and each is a deliberate click: subscribing to a workshop
+item in the [gallery](gallery.md#subscribing); unsubscribing, which
+[Cleaner](cleaner.md) and **Delete** on a Workshop wallpaper do after asking; and
+the heart of a Workshop wallpaper, which changes
+[your favorite in Steam](tracker.md#favorites).

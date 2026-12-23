@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 sys.stdout.reconfigure(errors="replace")
 
+from PySide6.QtCore import QTimer                                        # noqa: E402
 from PySide6.QtWidgets import QApplication                               # noqa: E402
 
 qt_app = QApplication(sys.argv)
@@ -106,6 +107,11 @@ with patch.object(install_info, "installed_exe", side_effect=AssertionError("sou
 check(f"nor does importing the window and the tray ({gui_guard.violations[:3]})",
       gui_guard.violations == [])
 
+from app import theme                                                    # noqa: E402
+from app.favorites_service import FavoritesService                       # noqa: E402
+theme.FAVORITES_READ_DELAY = 200
+steam_reads: list = []
+FavoritesService.refresh = lambda self, force=False: steam_reads.append(force)     # Steam is not asked
 window = MainWindow()
 window.show()
 settle(300)
@@ -135,7 +141,12 @@ check("the Tracker finds config.json where Steam has it",
 settle(300)
 check(f"and none of it touched Steam's disk from the window's thread "
       f"({gui_guard.violations[:3]})", gui_guard.violations == [])
+check("a moment after the pages are there, Steam's favorites are read once, if they are old",
+      wait_for(lambda: steam_reads) and steam_reads == [False])
 window.feed.stop()
+check("the window has its favorites, read from a file that is not there and not made",
+      wait_for(lambda: window.favorites.value("X:/reserve/a") is False)
+      and not (TMP / "data" / "favorites.sqlite").exists())
 
 print("-- a chosen folder is not replaced --")
 steam_paths.forget()
@@ -148,6 +159,7 @@ check("Steam's answer arrives",
       wait_for(lambda: window2.pages["settings"].myprojects.path() == str(MYPROJECTS)))
 check("and leaves the Creator's chosen destination as it was",
       window2.pages["settings"].creator_target.path() == chosen)
+check("a window that starts nothing does not ask for Steam's favorites", len(steam_reads) == 1)
 window2.feed.stop()
 
 print("-- the tray --")
@@ -169,6 +181,25 @@ settle(300)
 check(f"none of it on Steam's disk from the tray's thread ({gui_guard.violations[:3]})",
       gui_guard.violations == [])
 tray.feed.stop()
+
+check("the tray has its favorites", wait_for(lambda: tray.favorites.value("X:/reserve/a") is False))
+with patch.object(tray.favorites, "poll") as poll:
+    for _ in range(4):
+        tray._tick_clock()
+    check("with no widget to show a mark it does not look for the window's changes", not poll.called)
+    from PySide6.QtWidgets import QWidget                               # noqa: E402
+    tray.widgets["shown"] = QWidget()
+    tray.widgets["shown"].show()
+    with patch.object(tray, "_sync_widget"):
+        for _ in range(4):
+            tray._tick_clock()
+    check("with one it does, every other second", poll.call_count == 2)
+    tray.widgets.pop("shown").close()
+QTimer.singleShot(0, qt_app.quit)
+qt_app.exec()
+check("they stop with the application, and still no file is made",
+      not any(owner.favorites._thread.is_alive() for owner in (window, window2, tray))
+      and not (TMP / "data" / "favorites.sqlite").exists())
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

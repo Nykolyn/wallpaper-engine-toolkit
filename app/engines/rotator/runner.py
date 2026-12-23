@@ -174,6 +174,7 @@ class RotationRun:
             started=now_text(started), finished=now_text(finished),
             seconds=round(max(0.0, (finished - started).total_seconds()), 1),
             result=self.result, batch=rotator.batch, protected=rotator.protected,
+            favorites=rotator.drawn_favorites, multiplied=rotator.drawn_multiplied,
             returned_failed=list(rotator.returned_failed),
             moved_failed=list(rotator.moved_failed),
             playlist=self.playlist_summary,

@@ -6,13 +6,14 @@ import random
 import shutil
 from heapq import nsmallest
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
 from .config import Config, History, RunRecord, new_run_id
-from ..multipliers import MultiplierStore, identity
+from ..favorites import Favorites, FavoritesStore
+from ..multipliers import MultiplierStore, QuotaUsage, identity
 
 
 # ---- Progress event types -------------------------------------------------
@@ -396,6 +397,128 @@ def delete_broken(paths: list[str], progress: ProgressCallback = _noop) -> list[
     return failed
 
 
+# ---- Shares of a batch ------------------------------------------------------
+
+def share_size(value: int, unit: str, batch: int) -> int:
+    """How many of a batch a share asks for; a percentage is rounded up."""
+    wanted = (batch * value + 99) // 100 if unit == "percent" else value
+    return min(wanted, batch)
+
+
+@dataclass(frozen=True)
+class Split:
+    """How one batch is made up. `favorites`, `multiplied` and `rest` add up to
+    `batch`; the first two are guaranteed minimums. `*_ready` count the
+    wallpapers with quota each share can draw from."""
+    batch: int
+    favorites: int
+    multiplied: int
+    rest: int
+    favorites_asked: int
+    multiplied_asked: int
+    favorites_ready: int
+    multiplied_ready: int
+
+    @property
+    def multiplied_most(self) -> int:
+        """What `multiplied` can come to at most, whichever favorites are drawn."""
+        return min(self.multiplied_asked, self.batch - self.favorites, self.multiplied_ready)
+
+
+def split_batch(config: Config, *, available: int, favorites: int, multiplied: int,
+                both: int) -> Split:
+    """The split of a batch drawn from `available` wallpapers with quota, of
+    which `both` are favorites and have a Multiplier above 1: what is certain
+    before the draw, which may bring more with a Multiplier (see `_draw`)."""
+    batch = min(config.count, available)
+    asked = share_size(config.favorite_share, config.favorite_unit, batch)
+    also = share_size(config.multiplier_share, config.multiplier_unit, batch)
+    first = min(asked, favorites)
+    # Whichever favorites are drawn, this many with a Multiplier are left.
+    second = min(also, batch - first, multiplied - min(first, both))
+    return Split(batch, first, second, batch - first - second, asked, also,
+                 favorites, multiplied)
+
+
+def _pools(keys, quotas: QuotaUsage, favorites: Favorites, reset: bool):
+    """Of `keys` (identities): those that can be drawn, with the weight of each,
+    and which of them are favorites and which have a Multiplier above 1. A reset
+    gives everyone their Multiplier back."""
+    weights: dict[str, int] = {}
+    marked: list[str] = []
+    multiplied: list[str] = []
+    for key in keys:
+        multiplier, remaining = quotas.at(key)
+        weight = multiplier if reset else remaining
+        if not weight:
+            continue
+        weights[key] = weight
+        if key in favorites.local:          # is_local, without a second identity()
+            marked.append(key)
+        if multiplier > 1:
+            multiplied.append(key)
+    return weights, marked, multiplied
+
+
+def _count_pools(weights: dict, marked: list, multiplied: list, favorites: Favorites) -> dict:
+    """What `split_batch` needs to know of the pools."""
+    return {"available": len(weights), "favorites": len(marked), "multiplied": len(multiplied),
+            "both": sum(key in favorites.local for key in multiplied)}
+
+
+def _draw(weights: dict[str, int], marked: list[str], multiplied: list[str],
+          split: Split) -> tuple[list[str], Split]:
+    """Distinct keys, each share first, and the split as it was really drawn:
+    how many with a Multiplier are left is known only once the favorites are
+    drawn. Exponential races draw by weight without repeating a wallpaper."""
+    picked: list[str] = []
+    taken: set[str] = set()
+
+    def race(pool, size: int) -> int:
+        drawn = nsmallest(size, (key for key in pool if key not in taken),
+                          key=lambda key: random.expovariate(weights[key]))
+        picked.extend(drawn)
+        taken.update(drawn)
+        return len(drawn)
+
+    first = race(marked, split.favorites)
+    second = race(multiplied, min(split.multiplied_asked, split.batch - first))
+    rest = race(weights, split.batch - first - second)
+    random.shuffle(picked)          # so a run stopped part-way is not all favorites
+    return picked, replace(split, multiplied=second, rest=rest)
+
+
+def _share_lines(split: Split) -> list[str]:
+    """For the log: the split as drawn, and any share that came short."""
+    out = [f"{split.favorites} favorites · {split.multiplied} with a Multiplier · "
+           f"{split.rest} drawn from the rest"]
+    short = split.favorites_asked - split.favorites
+    if short and not split.favorites:
+        out.append(f"No favorites with quota; the ordinary draw fills the {short}.")
+    elif short:
+        noun = "favorite has" if split.favorites == 1 else "favorites have"
+        out.append(f"Only {split.favorites} {noun} quota left; the ordinary draw fills "
+                   f"the other {short}.")
+    drawn = split.multiplied
+    short = min(split.multiplied_asked, split.batch - split.favorites) - drawn
+    if not short:
+        if drawn < split.multiplied_asked:
+            out.append(f"With a Multiplier gets {drawn} of the {split.multiplied_asked} "
+                       f"asked for: favorites are filled first.")
+    elif not split.multiplied_ready:
+        out.append(f"No wallpapers with a Multiplier have quota left; the ordinary draw "
+                   f"fills the {short}.")
+    elif not drawn:
+        out.append(f"Every wallpaper with a Multiplier and quota is already drawn as a "
+                   f"favorite; the ordinary draw fills the {short}.")
+    else:
+        noun = "has" if drawn == 1 else "have"
+        besides = " besides the favorites" if drawn < split.multiplied_ready else ""
+        out.append(f"Only {drawn} with a Multiplier{besides} {noun} quota left; the "
+                   f"ordinary draw fills the other {short}.")
+    return out
+
+
 # ---- The rotation ---------------------------------------------------------
 
 @dataclass
@@ -434,11 +557,17 @@ class Rotator:
     - `error`: why it ended early, when something did.
     - `returned_failed` / `moved_failed`: the failures, by step, in the order
       of `record.failed`.
+    - `drawn_favorites` / `drawn_multiplied`: of the folders moved in, the
+      favorites, and the others with a Multiplier above 1.
     """
 
-    def __init__(self, config: Config, history: History):
+    def __init__(self, config: Config, history: History,
+                 favorites: FavoritesStore | None = None):
         self.config = config
         self.history = history
+        self.favorites = favorites or FavoritesStore()
+        self._marks = Favorites()
+        self.drawn_favorites = self.drawn_multiplied = 0
         self.multipliers = None
         self._quota_usage = None
         # Set once a run has gone all the way through and been recorded.
@@ -471,6 +600,8 @@ class Rotator:
             self._quota_usage = self.multipliers.usage(self.history.runs)
         except (OSError, ValueError) as err:
             return f"Wallpaper multipliers could not be read: {err}"
+        # Unreadable favorites never stop a run: it goes on as if there were none.
+        self._marks = self.favorites.snapshot()
         if not Path(self.config.source).exists():
             return f"Source folder not found: {self.config.source}"
         if not Path(self.config.destination).exists():
@@ -486,6 +617,7 @@ class Rotator:
         reserve_names = {n.lower() for n in in_reserve}
         dup = [n for n in in_dest if n.lower() in reserve_names]
         quotas = MultiplierStore().usage(self.history.runs)
+        marks = self.favorites.snapshot()
         # available after the return phase: reserve + the non-duplicate returns
         returning = [n for n in in_dest if n.lower() not in reserve_names]
         projected_reserve = len(in_reserve) + len(returning)
@@ -495,7 +627,9 @@ class Rotator:
         # did not do.
         protected_names = {identity(name) for name in protected}
         after_return = {identity(n) for n in in_reserve + returning} - protected_names
-        available_unique = sum(quotas.remaining(name) > 0 for name in after_return)
+        available_unique = sum(quotas.at(key)[1] > 0 for key in after_return)
+        will_reset = bool(after_return) and available_unique == 0
+        pools = _count_pools(*_pools(after_return, quotas, marks, will_reset), marks)
         return {
             "in_dest": len(in_dest),
             "protected": len(protected),
@@ -505,8 +639,11 @@ class Rotator:
             "projected_reserve": projected_reserve,
             "used": quotas.used_count,
             "available_unique": max(available_unique, 0),
-            "will_reset": bool(after_return) and available_unique == 0,
+            "will_reset": will_reset,
             "count": self.config.count,
+            "pools": pools,         # with these, `split_batch` answers for other shares too
+            "split": split_batch(self.config, **pools),
+            "favorites_problem": marks.problem,
         }
 
     def run(self, progress: ProgressCallback = _noop,
@@ -531,6 +668,7 @@ class Rotator:
         self.completed = self.recorded = self.cancelled = False
         self.stopped_after = self.error = ""
         self.returned_failed, self.moved_failed = [], []
+        self.drawn_favorites = self.drawn_multiplied = 0
         self.batch = self.config.count
         record = RunRecord(
             id=record_id or new_run_id(),
@@ -644,43 +782,47 @@ class Rotator:
                     cancelled: CancelCheck) -> bool:
         """Draw the batch and move it in. False when there was nothing to draw
         from; a cancel part-way ends the move but still counts as moved."""
-        cfg = self.config
-        src, dst = Path(cfg.source), Path(cfg.destination)
+        src, dst = Path(self.config.source), Path(self.config.destination)
         all_folders = list_subfolders(src)
         if not all_folders:
             self.error = "No folders in reserve."
             progress(ProgressEvent("error", "No folders in reserve. Aborting.", level="ERROR"))
             return False
 
-        quotas = self._quota_usage
+        quotas, marks = self._quota_usage, self._marks
         current = list_subfolders(dst)
         protected = {identity(name) for name in current if is_protected(name)}
-        candidates = {identity(name): name for name in all_folders
-                      if identity(name) not in protected}
+        candidates = {key: name for name in all_folders
+                      if (key := identity(name)) not in protected}
         eligible = set(candidates) | {identity(name) for name in current
                                      if not is_protected(name)}
-        available = [n for n in candidates.values() if quotas.remaining(n) > 0]
+        weights, marked, multiplied = _pools(candidates, quotas, marks, reset=False)
         progress(ProgressEvent("select",
-            f"Reserve: {len(all_folders)} | wallpapers with quota: {len(available)}"))
+            f"Reserve: {len(all_folders)} | wallpapers with quota: {len(weights)}"))
 
-        reset = bool(eligible) and not any(quotas.remaining(name) for name in eligible)
+        reset = bool(eligible) and not any(quotas.at(key)[1] for key in eligible)
         if reset:
             progress(ProgressEvent("select",
                 "All wallpaper quotas are exhausted. Starting a new cycle."))
             record.history_reset = True
-            available = list(candidates.values())
+            weights, marked, multiplied = _pools(candidates, quotas, marks, reset=True)
 
-        # Exponential races draw by remaining quota without repeating a wallpaper.
-        pick = nsmallest(min(cfg.count, len(available)), available,
-                        key=lambda name: random.expovariate(quotas.multiplier(name)
-                            if reset else quotas.remaining(name)))
+        if marks.problem:
+            progress(ProgressEvent("select",
+                f"Favorites could not be read, so none are reserved: {marks.problem}",
+                level="WARN"))
+        split = split_batch(self.config, **_count_pools(weights, marked, multiplied, marks))
+        pick, split = _draw(weights, marked, multiplied, split)
+        for message in _share_lines(split):     # a shortage is news, not a problem
+            progress(ProgressEvent("select", message))
         total = len(pick)
         progress(ProgressEvent("select", f"Selected {total} folders.", 0, total))
         progress(ProgressEvent("move", f"Moving {total} folders into myprojects...",
                                0, total, kind="step"))
 
         dest_names = {n.lower() for n in list_subfolders(dst)}
-        for i, name in enumerate(pick, 1):
+        for i, key in enumerate(pick, 1):
+            name = candidates[key]
             if cancelled():
                 self.cancelled = True
                 progress(ProgressEvent("cancelled", "Cancelled during move phase.",
@@ -694,6 +836,10 @@ class Rotator:
             try:
                 shutil.move(str(src / name), str(dst / name))
                 record.moved.append(name)
+                if key in marks.local:
+                    self.drawn_favorites += 1
+                elif quotas.at(key)[0] > 1:
+                    self.drawn_multiplied += 1
                 progress(ProgressEvent("move", f"Moved {name}", i, total, kind="moved"))
             except OSError as e:
                 self._failed(record, self.moved_failed, name)

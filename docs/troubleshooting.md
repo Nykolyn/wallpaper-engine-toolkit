@@ -72,6 +72,59 @@ refuses stops the scan with a sentence saying so.
   switch the toolbar to **Opening Steam's page**. That route is one more click
   and uses nothing unsupported. See [Subscribing](gallery.md#subscribing).
 
+## A heart went back after I clicked it
+
+Steam did not take the change, and the message gives the reason.
+**Steam must be running**, signed in to the account that has the wallpapers. With
+Steam up, use **Try again** in the message, or click the heart again. On the
+[desktop widget](widget.md) the words are **Steam refused**, and the heart's tool
+tip has the reason.
+
+*The change was not saved* (**Not saved** on the widget) is about a local copy: the
+Toolkit's own file could not be written. See
+[below](#the-favorites-cannot-be-read).
+
+## The favorites cannot be read
+
+`data/favorites.sqlite` is damaged, held by another program, or was made by a newer
+version of the Toolkit; the message says which. No heart is shown as known then,
+and a rotation goes ahead with none reserved. The file is left as it is, and is
+looked at again by itself, so one that was only held comes back.
+
+If it is damaged, close the window and quit the tray, and put back the copy from
+the newest folder in `data/update_backup/`, or your own backup. Without one, move
+the file away: a new one is begun, Steam's list is read again and the copies of
+your Steam favorites get their hearts again, but any other local heart is lost.
+
+## The hearts are dotted: "not known"
+
+- **Workshop wallpapers only.** Steam's list was never read whole. Start Steam and
+  press **Refresh now** on the [Tracker](tracker.md#favorites); it takes about half
+  a minute. If that fails, the message says why.
+- **All of them.** The file [cannot be read](#the-favorites-cannot-be-read). For a
+  moment after the start it is only that it has not been read yet.
+
+After signing in to another Steam account, press Refresh: it reads that account's
+favorites. *Steam named no favorites, but … were known* means that Steam answered with an
+empty list; the old one stays until you press Refresh and Steam says so again.
+
+## Copies of my Steam favorites have no hearts
+
+A copy and its Workshop wallpaper are separate: a heart given to one later does not
+reach the other. Copies made before there were hearts get theirs once, and for
+that Steam's list must have been read and the [Rotator](rotator.md#favorites) page
+must have been open long enough to read both folders; it waits while a rotation,
+Cleaner or To reserve is working. A message says how many were marked. *The old
+copies got no hearts* in the status line means the file could not be written; it is
+tried again after an hour.
+
+A copy whose folder has another name and whose `project.json` does not name the
+Workshop id cannot be told to be one. Neither can a favorite that Steam no longer
+has. Click those hearts yourself.
+
+If To reserve or Cleaner said *its favorite was not carried over*, set it in the
+Rotator.
+
 ## The playlist count is stuck one or two short of the end
 
 This is usually **deleted wallpapers**: Wallpaper Engine goes on listing a

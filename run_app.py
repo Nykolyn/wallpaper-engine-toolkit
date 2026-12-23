@@ -29,10 +29,24 @@ has no console:
     python run_app.py --backup-data    # copy the data aside before an update
     python run_app.py --autostart release
                                        # remove autostart if it starts this copy
+
+What the window and the tray run themselves, for seconds (app/engines/steam_child.py):
+
+    python run_app.py --steam-favorites <handle>
+                                       # ask Steam about favorites, over that pipe
 """
 from __future__ import annotations
 
 import sys
+
+# The process that asks Steam about favorites (app/engines/steam_child.py). Before Qt
+# and everything below: it lives for seconds, and must neither look at the data folder
+# nor count as a window or a tray.
+if __name__ == "__main__" and sys.argv[1:2] == ["--steam-favorites"]:
+    if len(sys.argv) == 3 and sys.argv[2].isdigit():
+        from app.engines import steam_child
+        steam_child.serve(int(sys.argv[2]))
+    sys.exit(0)
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication

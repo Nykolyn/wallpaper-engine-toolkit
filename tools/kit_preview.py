@@ -700,14 +700,21 @@ _BUTTON_ORDER = (None, "hover", "pressed", "disabled", "focus")
 
 
 def buttons_section() -> Section:
-    from app.ui.kit import (AccentButton, DangerButton, GhostButton, IconButton,
-                            SecondaryButton)
+    from app.ui.kit import (AccentButton, DangerButton, FavoritesButton, GhostButton,
+                            IconButton, SecondaryButton)
 
     section = Section(7, "Buttons",
                       "Every interactive widget has these five states. Hover is the "
                       "pointer only; the focus ring shows on keyboard focus only. The "
                       "fill eases over motion.base; the box never moves.")
     table = StateTable(section, BUTTON_STATES)
+
+    def favorites(on: bool) -> FavoritesButton:
+        button = FavoritesButton()
+        button.set_note("4\u00a0997")
+        button.setChecked(on)
+        return button
+
     rows = (
         ("AccentButton", "one per screen", lambda: AccentButton("Start run")),
         ("SecondaryButton", "default weight", lambda: SecondaryButton("Playlist settings")),
@@ -716,6 +723,8 @@ def buttons_section() -> Section:
         ("GhostButton outlined", "page header", lambda: GhostButton("Skip for now", outlined=True)),
         ("IconButton", "30×30 · 16px glyph", lambda: IconButton("refresh", "Refresh")),
         ("IconButton sm", "22×22 · 13px glyph", lambda: IconButton("chevR", "Next page", size="sm")),
+        ("FavoritesButton", "favorites only", lambda: favorites(False)),
+        ("FavoritesButton on", "heart full", lambda: favorites(True)),
     )
     for name, note, make in rows:
         table.add(name, note, *(in_state(make(), state) for state in _BUTTON_ORDER))
@@ -832,6 +841,26 @@ def inputs_section() -> Section:
     return section
 
 
+def batch_split(favorites_share: int, multiplier_share: int, **counts) -> QWidget:
+    from app.engines.rotator.config import Config
+    from app.engines.rotator.core import split_batch
+    from app.ui.kit import BatchSplit
+
+    config = Config(count=200, favorite_share=favorites_share, multiplier_share=multiplier_share)
+    pools = {"available": 38012, "favorites": 4765, "multiplied": 295, "both": 0, **counts}
+    widget = BatchSplit()
+    widget.setFixedSize(302, widget.sizeHint().height())
+
+    def show(which: str = "favorite", value: int = favorites_share, unit: str = "percent") -> None:
+        setattr(config, f"{which}_share", value)
+        setattr(config, f"{which}_unit", unit)
+        widget.set_split(split_batch(config, **pools), config)
+
+    widget.share_changed.connect(show)
+    show()
+    return widget
+
+
 def selection_section() -> Section:
     from app.ui.kit import Checkbox, Pagination, SegmentedControl, Toggle
 
@@ -874,6 +903,12 @@ def selection_section() -> Section:
         "Selected segment is surface.raised + text.hi; the rest sit on transparent with "
         "text.mid. Never more than three segments and never a lone one — for a binary "
         "setting use Toggle.", "type.bodySm", "text.mid", wrap=True))
+
+    section.body.addSpacing(12)
+    splits = StateTable(section, ("10 % AND 10 %", "TOO MUCH ASKED FOR", "TOO FEW"))
+    splits.add("BatchSplit", "drag an edge, type, or change the unit",
+               batch_split(10, 10), batch_split(70, 50),
+               batch_split(10, 10, favorites=6, multiplied=0))
 
     section.body.addSpacing(12)
     pages = StateTable(section, ("DEFAULT", "HOVER", "IN THE MIDDLE", "AT LAST PAGE"))
@@ -2297,6 +2332,94 @@ def grab_dialogs(folder: Path) -> list[Path]:
 
 # ---- the page -------------------------------------------------------------------------
 
+# ---- 19 the favorite's mark --------------------------------------------------------------------
+
+def marks_section() -> Section:
+    from app.ui.kit import Cell, Column, GlassPanel, MarkCell, Table, TableModel, ThumbGrid
+
+    section = Section(19, "The favorite's mark",
+                      "A heart between the preview and the name (MarkCell), and the row lit from "
+                      "it: 28 px that take a click of their own, or Ctrl+D. Each state has a shape "
+                      "of its own; the heart over the column sorts. Click one: adding spreads the "
+                      "light in 340 ms, removing lets go in 160.")
+    previews = synthetic_previews()
+
+    class Marked(TableModel):
+        def cell(self, item, c):
+            title, mark, note = item
+            if c == len(self.columns) - 2:
+                return MarkCell(title, "text.hi" if note == "on screen" else None, mark=mark,
+                                icon="lock" if note == "[protected]" else None,
+                                sub="the playlist entry is stale" if note == "stale" else "")
+            if c == len(self.columns) - 1:
+                return Cell(note, "accent.hover", strong=True) if note == "on screen" else note
+            return f"{self.items().index(item) + 1:03d}"
+
+        def mark_key(self, item):
+            return None if item[1] == "unknown" else item[1].endswith("on")
+
+        def thumb_source(self, item):
+            return previews[self.items().index(item) % len(previews)]
+
+        def row_dimmed(self, item):
+            return item[2] == "shown"
+
+    def toggled(view, model):
+        def toggle(row, *_):
+            item = model.item_at(row)
+            on = not model.mark_key(item)
+            item[1] = "on" if on else "off"
+            view.play_mark(row, "add" if on else "remove")
+        return toggle
+
+    def filled(table, model, height):
+        panel = GlassPanel(padding="none")
+        inside = QVBoxLayout(panel)
+        inside.setContentsMargins(0, 0, 0, 0)
+        table.setModel(model)
+        table.setFixedHeight(height)
+        inside.addWidget(table)
+        section.body.addWidget(panel)
+
+    name = Column("Folder", None, thumb="rowxs", font="type.folder", mark=True)
+    states = Marked([name, Column("", 110, mono=True, tone="text.mid")],
+                    [["Paper Lanterns", "on", "on"], ["Harbour Pine", "off", "off"],
+                     ["Tram Window", "on", "on, hovered"], ["Quiet Moth", "unknown", "unknown"], ["Prism Quiet", "saving-on", "saving-on"],
+                     ["Cedar Mist", "saving-off", "saving-off"], ["Red Signal", "refused-on", "refused-on"],
+                     ["Low Orbit", "refused-off", "refused-off"], ["Night Bus", "on", "[protected]"],
+                     ["Slow Ferry", "on", "stale"]])
+    table = Table()
+    filled(table, states, table.horizontalHeader().sizeHint().height()
+           + len(states.items()) * (theme.THUMB["rowxs"][1] + 2 * theme.TABLE_ROW_PAD))
+    table.action_clicked.connect(toggled(table, states))
+    section.hover_rows = [(table, 2)]
+
+    section.body.addWidget(overline("Over the rows that have a look of their own · sorted by the mark"))
+    playlist = Marked([Column("#", 32, "right", mono=True, tone="text.lo"), name,
+                       Column("State", 110, "right", mono=True, tone="text.mid")],
+                      [["Prism Quiet", "on", "on screen"], ["Harbour Pine", "off", "queued"],
+                       ["Low Orbit", "on", "shown"], ["Cedar Mist", "off", "shown"],
+                       ["Ember Station", "on", "queued"]])
+    playlist.sort_by_mark()
+    tracker = Table()
+    filled(tracker, playlist, tracker.horizontalHeader().sizeHint().height()
+           + len(playlist.items()) * (theme.THUMB["rowxs"][1] + 2 * theme.TABLE_ROW_PAD))
+    tracker.selectRow(0)
+    tracker.action_clicked.connect(toggled(tracker, playlist))
+
+    section.body.addWidget(overline("On a ThumbGrid's cards"))
+    cards = Marked([name, Column("State")],
+                   [["Prism Quiet", "on", "on screen"], ["Harbour Pine", "off", "queued"],
+                    ["Low Orbit", "on", "shown"], ["Quiet Moth", "unknown", "queued"]])
+    grid = ThumbGrid(0, (1,))
+    grid.setModel(cards)
+    grid.setCurrentIndex(cards.index(0, 0))
+    grid.setFixedHeight(theme.THUMB["row"][1] + 70)
+    grid.mark_clicked.connect(toggled(grid, cards))
+    section.body.addWidget(grid)
+    return section
+
+
 # Every section, in the design system's order. Kit steps add theirs here.
 SECTIONS = {
     "color": color_section,
@@ -2317,6 +2440,7 @@ SECTIONS = {
     "empty": empty_section,
     "feedback": feedback_section,
     "shell": shell_section,
+    "marks": marks_section,
 }
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -25,6 +26,8 @@ from app import animations, services, theme
 from app.engines import file_copy
 from app.engines import we_memory
 from app.engines import reserve as engine
+from app.engines import steam_ugc
+from app.engines.favorites import NOT_CARRIED, FavoritesStore
 from app.engines.rotator.config import Config
 from app.engines.steam_api import ItemDetails, Profile, SteamError
 from app.engines.steam_ugc import ItemState, SteamUgc, UgcError
@@ -32,12 +35,17 @@ from app.pages.reserve import ReservePage
 from app.pages.cleaner import CleanerPage
 from app.pages.rotator import RotatorPage
 from app.pages.settings import SettingsPage
+from app.services import snapshot as snapshot_module
 from app.settings import Settings
-from app.ui.kit import StepList
+from app.ui.kit import FavoritesButton, StepList
+from fake_favorites import FakeFavorites
 
 qt = QApplication(sys.argv)
 theme.apply(qt)
 animations.ENABLED = False
+snapshot_module.compute = lambda keys, data_dir: {}     # count nothing on this machine
+# A worker that outlives its test's stand-in must not find the real library.
+steam_ugc.find_steam_api = lambda _hint=None: None
 
 
 def wallpaper(root, name, item=None):
@@ -75,8 +83,8 @@ class Client:
         return {i: Profile(i, name="Mira") for i in ids}
 
 
-def wait_for(condition):
-    until = time.monotonic() + 5
+def wait_for(condition, seconds=60):
+    until = time.monotonic() + seconds
     while time.monotonic() < until:
         qt.processEvents()
         if condition():
@@ -363,6 +371,203 @@ class ReserveTests(unittest.TestCase):
                 self.assertEqual(lib.SteamAPI_InitFlat.call_count, 1)
             finally:
                 first.close()
+
+    def favorites_page(self, *items, on=(), **state):
+        """A page with a service in memory and no favorites file yet, listing `items` of
+        the Workshop folder."""
+        FavoritesStore().path.unlink(missing_ok=True)
+        svc = services.Services(data_dir=self.root / "data")
+        services.install(svc)
+        self.addCleanup(services.install, None)
+        service = FakeFavorites(on=[str(self.workshop / item) for item in on])
+        for name, value in state.items():
+            setattr(service, name, value)
+        page = ReservePage(Settings({}), svc, Config(source=str(self.reserve), destination=""),
+                           favorites=service)
+        self.addCleanup(page.deleteLater)
+        rows = [engine.Wallpaper(str(self.workshop / item), "Garden " + item, size=300) for item in items]
+        page._scanned(engine.Scan(rows, len(rows)))
+        return page, service, rows
+
+    def test_hearts_on_the_page(self):
+        page, service, rows = self.favorites_page("1001", "1002", "1003", on=["1002"])
+        page.resize(1000, 700)
+        page.show()
+        qt.processEvents()
+        table = page.table
+        self.assertEqual([page.model.cell(r, 1).mark for r in rows], ["off", "on", "off"])
+        self.assertEqual(page.findChildren(FavoritesButton), [], "nothing here is filtered by favorites")
+        def click(row):
+            middle = table.rowViewportPosition(row) + table.rowHeight(row) / 2
+            QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.mark_box(1, middle).center().toPoint())
+        with patch("app.pages.reserve.open_in_explorer") as explorer:
+            click(0)
+            explorer.assert_not_called()
+        self.assertEqual(service.calls[-1], ("toggle", rows[0].folder))
+        self.assertEqual(page.selected, set(), "a heart checked its row")
+        table.setCurrentIndex(page.model.index(2, 1))
+        QTest.keyClick(table, Qt.Key_D, Qt.ControlModifier)
+        self.assertIs(service.value(rows[2].folder), True)
+        QTest.keyClick(table, Qt.Key_Space)
+        self.assertEqual(page.selected, {rows[2].folder})
+        service.toggle(rows[0].folder)
+        table.sort_by_mark(Qt.AscendingOrder)
+        self.assertEqual([page.model.item_at(i) for i in range(3)], [rows[1], rows[2], rows[0]])
+        # while a copy runs: the hearts of the rows, and nothing else of them
+        page.acting = True
+        page._render()
+        click(0)
+        self.assertEqual(service.calls[-1], ("toggle", rows[1].folder))
+        QTest.keyClick(table, Qt.Key_Space)
+        self.assertEqual(page.selected, {rows[2].folder})
+        self.assertFalse(table._animates())
+
+    def test_refresh_reads_steams_list_and_opening_the_page_does_not(self):
+        page, service, _ = self.favorites_page("1001")
+        page._scanned_folders = None
+        with patch.object(engine, "scan", return_value=engine.Scan([], 1)):
+            page.on_shown()
+            self.assertTrue(wait_for(lambda: not page.scanning))
+            self.assertNotIn(("refresh", True), service.calls)
+            self.assertIn(("poll",), service.calls)
+            page.refresh.click()
+            self.assertTrue(wait_for(lambda: not page.scanning))
+        self.assertEqual(service.calls.count(("refresh", True)), 1)
+
+    def test_page_copies_with_the_marks_shown_as_the_copy_starts(self):
+        page, service, rows = self.favorites_page("1001", "1002", on=["1001"])
+        wallpaper(self.workshop, "1002")
+        self.ugc.flags["1002"] = 5
+        copy, held = file_copy.copy_to_reserve, threading.Event()
+        def slow(*args, **options):
+            held.wait(5)
+            return copy(*args, **options)
+        with patch.object(engine, "SteamUgc", return_value=self.ugc), \
+             patch.object(file_copy, "copy_to_reserve", side_effect=slow):
+            self.assertTrue(page.copy_all())
+            for row in rows:
+                service.toggle(row.folder)      # the Workshop's from now on, not the copies'
+            service.calls.clear()
+            held.set()
+            self.assertTrue(wait_for(lambda: not page.acting))
+        seen = FavoritesStore().snapshot()
+        self.assertEqual([seen.value(self.reserve / item) for item in ("1001", "1002")], [True, False])
+        self.assertIn(("poll",), service.calls)
+        self.assertEqual(page.messages[-1][0], "ok")
+        self.assertNotIn("favorite", page.messages[-1][1])
+
+    def test_page_waits_for_steams_list_that_was_never_read(self):
+        page, service, rows = self.favorites_page("1001", unread=True)
+        with patch.object(engine, "copy_to_reserve", return_value="kept") as copy, \
+             patch.object(engine, "reserve_ids", return_value=set()):
+            self.assertTrue(page.copy_all())
+            self.assertTrue(page.acting)
+            self.assertEqual(service.calls[-1], ("refresh", True))
+            self.assertEqual(page.current.text(), "Reading Steam's favorites…")
+            self.assertEqual(page.services.jobs.running()[0].phase_text, "Reading Steam's favorites…")
+            self.assertFalse(page.copy_all())
+            self.assertFalse(wait_for(lambda: copy.called, .05))
+            service.end_read("an earlier read", number=0)
+            self.assertFalse(wait_for(lambda: copy.called, .05), "started by a read it did not ask for")
+            service.unread, service.on = False, {("steam", "1001")}
+            service.end_read()
+            self.assertNotEqual(page.services.jobs.running()[0].phase_text, "Reading Steam's favorites…")
+            self.assertTrue(wait_for(lambda: not page.acting))
+            self.assertTrue(FavoritesStore().snapshot().is_local("kept"))
+            service.end_read()                  # a later read starts nothing
+            self.assertFalse(page.acting)
+            self.assertEqual(copy.call_count, 1)
+
+    def test_stop_while_steams_list_is_read(self):
+        page, service, rows = self.favorites_page("1001", unread=True)
+        with patch.object(engine, "copy_to_reserve") as copy:
+            page.copy_all()
+            page.stop.click()
+            self.assertFalse(page.acting)
+            service.end_read()
+            self.assertFalse(wait_for(lambda: copy.called, .05))
+        self.assertEqual(page.model.items(), rows)
+        self.assertIn("Stopped", page.messages[-1][1])
+        self.assertEqual(page.services.jobs.last_finished("reserve").result, "stopped")
+
+    def three(self, on):
+        """A page with three wallpapers to copy."""
+        for item in ("1002", "1003"):
+            wallpaper(self.workshop, item)
+            self.ugc.flags[item] = 5
+        page, service, rows = self.favorites_page("1001", "1002", "1003", on=on)
+        page.config.destination = str(self.root / "myprojects")
+        (self.root / "myprojects").mkdir()
+        page._scanned_folders = (page.config.source, page.config.destination)
+        return page, rows
+
+    def test_only_a_finished_copy_changes_a_mark(self):
+        page, rows = self.three(on=["1003"])
+        FavoritesStore().carry_many({"1001": True, "1002": True})     # old copies', long gone
+        copy = file_copy.copy_to_reserve
+        def failing(folder, *args, **options):
+            if folder == rows[1].folder:
+                raise OSError("disk full")
+            return copy(folder, *args, **options)
+        with patch.object(engine, "SteamUgc", return_value=self.ugc), \
+             patch.object(file_copy, "copy_to_reserve", side_effect=failing):
+            page.copy_all()
+            self.assertTrue(wait_for(lambda: not page.acting))
+        self.assertEqual(FavoritesStore().snapshot().local, {"1002", "1003"})
+
+    def test_a_locked_favorites_file_costs_the_job_one_wait_and_loses_no_mark(self):
+        for cleared in (True, False):
+            with self.subTest(cleared=cleared):
+                self.setUp()
+                page, rows = self.three(on=["1001", "1003"])
+                FavoritesStore().carry_many({"1002": True})
+                held = sqlite3.connect(FavoritesStore().path, isolation_level=None, check_same_thread=False)
+                held.execute("BEGIN IMMEDIATE")
+                copy, waits, write = file_copy.copy_to_reserve, [], FavoritesStore.carry_many
+                def copying(folder, *args, **options):
+                    if cleared and folder == rows[2].folder:
+                        held.close()
+                    return copy(folder, *args, **options)
+                def carry_many(store, marks, wait=True):
+                    waits.append(wait)
+                    return write(store, marks, wait)
+                with patch.object(engine, "SteamUgc", return_value=self.ugc), \
+                     patch.object(FavoritesStore, "wait", .2), \
+                     patch.object(FavoritesStore, "carry_many", carry_many), \
+                     patch.object(file_copy, "copy_to_reserve", side_effect=copying):
+                    page.copy_all()
+                    self.assertTrue(wait_for(lambda: not page.acting))
+                held.close()
+                self.assertEqual(page.model.rowCount(), 0)
+                local, words = FavoritesStore().snapshot().local, page.messages[-1][1]
+                if cleared:
+                    self.assertEqual((waits, local), ([False] * 3, {"1001", "1003"}))
+                    self.assertNotIn("favorite", words)
+                else:
+                    self.assertEqual((waits, local), ([False] * 3 + [True], {"1002"}))
+                    self.assertIn("2 without their favorite, 1 may show an old favorite mark; "
+                                  "see the To reserve log.", words)
+
+    def test_page_copies_and_says_so_when_the_favorite_is_not_known(self):
+        for item in ("1002", "1003"):
+            wallpaper(self.workshop, item)
+            self.ugc.flags[item] = 5
+        with patch.object(engine, "SteamUgc", return_value=self.ugc):
+            page, service, rows = self.favorites_page("1001", unread=True)
+            page.copy_all()
+            service.end_read("Steam is not running")
+            self.assertTrue(wait_for(lambda: not page.acting))
+            tone, words = page.messages[-1]
+            self.assertEqual(tone, "warn")
+            self.assertRegex(words, f"^1 wallpaper copied to reserve · .*; {NOT_CARRIED}\\.$")
+            self.assertEqual(page.model.rowCount(), 0)
+            # an unreadable file is not worth waiting for
+            page, service, rows = self.favorites_page("1002", "1003", problem="no database")
+            page.copy_all()
+            self.assertNotIn(("refresh", True), service.calls)
+            self.assertTrue(wait_for(lambda: not page.acting))
+        self.assertIn("2 wallpapers copied to reserve", page.messages[-1][1])
+        self.assertIn("2 without their favorite", page.messages[-1][1])
 
     def test_page_selection_totals_and_partial_batch_failure_on_a_worker(self):
         svc = services.Services(data_dir=self.root / "data")

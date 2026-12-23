@@ -6,6 +6,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.12.0] - 2026-12-23
+
+### Added
+
+- **Favorites.** Every wallpaper in the Rotator's Reserve and Current and in the
+  Tracker's playlist has a heart, and a favorite's row is lit. A click on the
+  heart, or Ctrl+D, changes it: in Steam for a Workshop wallpaper, where
+  Wallpaper Engine shows the same favorites, and in the Toolkit's own file for a
+  local copy. **Favorites** beside the filter shows only them, the small heart
+  in the title sorts by them, and a change Steam refuses goes back and says why.
+  Cleaner and To reserve have the hearts too. Copies you made earlier of your
+  Steam favorites get their heart once, when Steam's list has been read and the
+  Rotator has read your folders.
+- **The desktop widget is lit, and its light moves.** A favorite's glass runs from
+  coral through rose to plum with a full heart, any other wallpaper's from teal-blue
+  through indigo to lilac with a hollow one, in both designs and in Expanded. While
+  the wallpaper plays, soft bands of these colours travel slowly the way progress
+  does; paused, finished or without a timer the light comes to rest and dims. With
+  Windows' animations off it stands still. A click on the widget's heart, Space, or
+  the third item of its right-click menu changes the favorite, and the menu is now
+  for the monitor whose row was clicked.
+- **A wallpaper keeps its favorite when it moves to the reserve.** The copy To
+  reserve makes, and the wallpaper Cleaner's **Move to reserve** moves, is a
+  favorite if the Workshop one was. Steam's favorites are not changed. One whose
+  favorite could not be read or written is moved all the same, and the result says so.
+- **A rotation brings a share of favorites and of wallpapers with a
+  Multiplier.** At least 10 % of each batch is drawn from favorites with quota
+  and 10 % from wallpapers with a Multiplier above 1. **Split of the batch**, in
+  Next run and in the question before a run, changes both: drag an edge of the
+  bar, or type a percentage or a number; 0 reserves nothing. A change is kept for
+  the runs that follow. A shortage is filled by the ordinary draw and said there
+  and in the run's log.
+- **Start rotation stays in view** in a short window: what a run does scrolls
+  above it.
+
 ## [4.11.9] - 2026-12-20
 
 ### Fixed
@@ -2171,7 +2206,8 @@ restructured yet; the tabs keep their layout and take on the new look.
   was right for one library and wrong for every other. Nothing is tagged now
   unless you ask for it.
 
-[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.9...HEAD
+[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.12.0...HEAD
+[4.12.0]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.9...v4.12.0
 [4.11.9]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.8...v4.11.9
 [4.11.8]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.7...v4.11.8
 [4.11.7]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.6...v4.11.7

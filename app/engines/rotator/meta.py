@@ -9,6 +9,7 @@ here, beside it, keyed by the run's id:
     {"3f9a0c1e": {
         "started": "2026-09-30T13:41:00", "finished": "2026-09-30T13:58:12",
         "seconds": 1032.4, "result": "problems", "batch": 1000,
+        "favorites": 100, "multiplied": 100,
         "protected": 2, "returned_failed": ["a-folder"], "moved_failed": [],
         "playlist": ["Playlist rebuilt with 1000 wallpapers (custom)."],
         "playlist_rebuilt": true, "playlist_problem": "",
@@ -85,6 +86,8 @@ class RunMeta:
     result: str = ""
     batch: int = 0                      # folders the run was asked to move in
     protected: int = 0
+    favorites: int = 0                  # favorites moved in
+    multiplied: int = 0                 # others moved in with a Multiplier above 1
     returned_failed: list[str] = field(default_factory=list)
     moved_failed: list[str] = field(default_factory=list)
     playlist: list[str] = field(default_factory=list)
