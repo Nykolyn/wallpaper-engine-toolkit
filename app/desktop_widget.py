@@ -467,7 +467,7 @@ class DesktopWidget(QWidget):
     settings_requested = Signal()
     visibility_changed = Signal(bool)
     player_requested = Signal(str, str)     # "pause" | "play" | "next", the monitor
-    favorite_requested = Signal(str)        # the folder whose favorite is to change
+    favorite_requested = Signal(str, bool)  # a folder, and whether it is to be a favorite
 
     def __init__(self, settings, parent=None, *, profile_key="default", screen=None):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint)
@@ -634,9 +634,9 @@ class DesktopWidget(QWidget):
         self._sync_light()
         self.update()
 
-    def _ask_favorite(self, folder, monitor):
+    def _ask_favorite(self, folder, monitor, on):
         self._asked[folder] = monitor
-        self.favorite_requested.emit(folder)
+        self.favorite_requested.emit(folder, on)
 
     def play_favorite(self, folder):
         """The change asked for here is about to show, or to go back: the row whose
@@ -652,7 +652,7 @@ class DesktopWidget(QWidget):
         if event.key() != Qt.Key_Space or row is None:
             super().keyPressEvent(event)
         elif row.known and not event.isAutoRepeat():
-            self._ask_favorite(row.folder, row.monitor)
+            self._ask_favorite(row.folder, row.monitor, not glass.is_lit(row.favorite))
 
     def build_menu(self, row=None):
         """`row`: the one it is for, or else the one in focus, or the first."""
@@ -679,12 +679,8 @@ class DesktopWidget(QWidget):
         for action in (pause, skip):
             action.setEnabled(self.running)
 
-        def change():
-            # The mark may have changed under the open menu: asking then does the opposite of its words.
-            if any(folder == at and glass.is_lit(state) is liked for at, state, _note in self._readings[6].values()):
-                self._ask_favorite(folder, monitor)
-
-        favorite = menu.addAction(("Remove from favorites" if liked else "Add to favorites") + whose, change)
+        favorite = menu.addAction(("Remove from favorites" if liked else "Add to favorites") + whose,
+                                  lambda: self._ask_favorite(folder, monitor, not liked))
         favorite.setEnabled(row.known)
         menu.addSeparator()
         choices("View", "mode", (("Compact", "compact"), ("Expanded", "expanded")))
@@ -742,7 +738,7 @@ class DesktopWidget(QWidget):
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             self._pressed = None
             if row.known and row.folder == folder and heart.rect().contains(event.position().toPoint()):
-                self._ask_favorite(folder, row.monitor)
+                self._ask_favorite(folder, row.monitor, not glass.is_lit(row.favorite))
             return True
         return False
 

@@ -75,7 +75,7 @@ class Widget(QObject):
     settings_requested = Signal()
     visibility_changed = Signal(bool)
     player_requested = Signal(str, str)
-    favorite_requested = Signal(str)
+    favorite_requested = Signal(str, bool)
 
     def __init__(self, settings, *, profile_key="default", screen=None):
         super().__init__()
@@ -244,21 +244,40 @@ with patch.object(tracker_tray, "log", said.append), \
     service = tray.favorites
     tray.results = [on_screen("Monitor0", WORKSHOP.replace("\\", "/") + "/a.mp4"),
                     on_screen("Monitor1", RESERVE + "\\scene.pkg")]
-    now[0] += 3600
+    now[0] += 3660
     for _ in range(4):
         tray._tick_clock()
     assert not service.calls, "no widget is shown: neither the file nor Steam is asked"
-    now[0] -= 3600
+    now[0] -= 3660
     tray._set_widget_visible(True)
     rows = [tray.widgets[name].rows[0] for name in ("Monitor0", "Monitor1")]
     assert [row.favorite for row in rows] == ["on", "off"] and rows[0].folder == WORKSHOP and rows[1].folder == RESERVE
     tray._tick_clock()
     assert service.calls == [("poll",)], "a widget just shown looks at once"
 
-    tray.widgets["Monitor1"].favorite_requested.emit(RESERVE)
+    tray.widgets["Monitor1"].favorite_requested.emit(RESERVE, True)
     assert ("toggle", RESERVE) in service.calls and [row.favorite for row in rows] == ["on", "on"]
     service.elsewhere(RESERVE)
     assert rows[1].favorite == "off", "a change the window made shows without a reading"
+
+    # The menu acts on the wallpaper it was opened for, which may be another one by now,
+    # and only while that one's mark is still what its words were made from.
+    toggles = lambda: [call for call in service.calls if call[0] == "toggle"]   # noqa: E731
+    before, change = len(toggles()), tray.widgets["Monitor0"].build_menu().actions()[2]
+    assert change.text() == "Remove from favorites"
+    tray.results[0].current = "X:\\reserve\\another\\a.mp4"
+    tray._render_widget()
+    assert rows[0].folder == "X:\\reserve\\another"
+    service.elsewhere(WORKSHOP)
+    change.trigger()
+    assert len(toggles()) == before and service.value(WORKSHOP) is False, "the words are out of date"
+    service.elsewhere(WORKSHOP)
+    change.trigger()
+    assert toggles()[before:] == [("toggle", WORKSHOP)] and service.value(WORKSHOP) is False
+    assert rows[0].favorite == "off" and service.value(rows[0].folder) is False
+    service.elsewhere(WORKSHOP)
+    tray.results[0].current = WORKSHOP + "\\a.mp4"
+    tray._render_widget()
 
     service.toggle(WORKSHOP)
     service.refuse(WORKSHOP, "Steam is not running.")
@@ -278,14 +297,14 @@ with patch.object(tracker_tray, "log", said.append), \
     tray._render_widget()
     for row in rows:
         row._change = None
-    tray.widgets["Monitor1"]._ask_favorite(WORKSHOP, "Monitor1")
+    tray.widgets["Monitor1"]._ask_favorite(WORKSHOP, "Monitor1", False)
     kinds = lambda: [row._change and row._change.kind for row in rows]          # noqa: E731
     app.processEvents()
     for row in rows:
         row.grab()
     from app import animations
     with patch.object(animations, "ENABLED", True):
-        tray.widgets["Monitor0"]._ask_favorite(WORKSHOP, "Monitor0")
+        tray.widgets["Monitor0"]._ask_favorite(WORKSHOP, "Monitor0", True)
         assert kinds() == ["add", "quiet"], kinds()
         service.refuse(WORKSHOP, "Steam is not running")
         assert kinds() == ["refused", "quiet"], kinds()
@@ -317,12 +336,12 @@ with patch.object(tracker_tray, "log", said.append), \
     for _ in range(3):
         tray._tick_clock()
     assert reads() == [("refresh", False)], "a minute after the start, unforced"
-    now[0] += 3598
+    now[0] += 3658
     tray._tick_clock()
     assert len(reads()) == 1
     now[0] += 2
     tray._tick_clock()
-    assert reads() == [("refresh", False)] * 2, "and every hour: the service itself leaves a fresh list alone"
+    assert reads() == [("refresh", False)] * 2, "and a minute after each hour the service waits after a failure"
     tray._set_widget_visible(False)
     now[0] += 24 * 3600
     count = len(service.calls)
@@ -372,7 +391,7 @@ assert becomes("off")
 FavoritesStore().set_local("dunes", True)
 tray.favorites.poll()
 assert becomes("on"), "a change written by the window appears after a look at the file"
-tray.widgets["Monitor0"]._ask_favorite(RESERVE, "Monitor0")
+tray.widgets["Monitor0"]._ask_favorite(RESERVE, "Monitor0", False)
 assert row.favorite == "off", "at the click"
 tray.favorites.stop()
 assert FavoritesStore().snapshot().is_local("dunes") is False

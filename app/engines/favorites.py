@@ -164,13 +164,20 @@ class FavoritesStore:
         with self._transaction() as conn:
             conn.execute("INSERT OR REPLACE INTO gone VALUES (?, ?)", (item_id, on))
 
-    def replace_steam(self, ids: Iterable[str], started: float) -> None:
-        """A whole read of Steam's list, begun at ``started``: clicks made since then win."""
+    def replace_steam(self, ids: Iterable[str], started: float, empty: bool = False) -> None:
+        """A whole read of Steam's list, begun at ``started``: clicks made since then win.
+        No ids at all replace a list that has some only if ``empty`` may be the truth."""
+        ids = list(ids)
         with self._transaction() as conn:
             read_at = _meta(conn, "read_at")
             # a newer read is already stored; one dated in the future means the clock was set back
             if read_at is not None and started < float(read_at) <= time.time():
                 return
+            if not (ids or empty):
+                known = conn.execute("SELECT count(*) FROM steam").fetchone()[0]
+                if read_at is not None and known:
+                    raise OSError(f"Steam named no favorites, but {known} were known. "
+                                  "Refresh reads them again and takes its answer")
             conn.execute("DELETE FROM clicks WHERE at < ?", (started,))
             conn.execute("DELETE FROM steam")
             conn.executemany("INSERT OR IGNORE INTO steam VALUES (?)", ((i,) for i in ids))
@@ -178,22 +185,13 @@ class FavoritesStore:
                 _mark(conn, "steam", item_id, on)
             conn.execute("INSERT OR REPLACE INTO meta VALUES ('read_at', ?)", (repr(started),))
 
-    def carry(self, on: bool, target_folder: str | os.PathLike) -> None:
-        """Give a new copy its source's value, replacing an old one under that name."""
-        self.carry_many({target_folder: on})
-
     def carry_many(self, marks: dict[str | os.PathLike, bool], wait: bool = True) -> None:
-        """`carry` for each target folder: all of them or none."""
+        """Give each new copy its original's value, replacing an old one under its name:
+        all of them or none."""
         keys = {identity(Path(target).name): on for target, on in marks.items()}
         with self._transaction(wait=wait) as conn:
             for key, on in keys.items():
                 _mark(conn, "local", key, on)
-
-    def imported(self) -> bool:
-        if not self.path.exists():
-            return False
-        with self._transaction("BEGIN") as conn:
-            return _meta(conn, "imported") is not None
 
     def import_copies(self, names: Iterable[str]) -> bool:
         """Once only, so a heart removed later does not return; False: it was done before."""

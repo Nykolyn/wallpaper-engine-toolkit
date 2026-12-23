@@ -162,7 +162,8 @@ Steam's list is read in the background (about half a minute; Steam may show
 Wallpaper Engine as running meanwhile) shortly after the window opens, if it is
 more than a day old, and with **Refresh now**. If that fails, the last list stays,
 and a message says why after **Refresh now**; otherwise the status line does, when
-nothing else needs it, until a read succeeds. Until the list has been
+nothing else needs it, until a read succeeds. An empty list replaces one that has
+favorites only after **Refresh now**. Until the list has been
 read once, a Workshop wallpaper's heart is dotted and takes no click.
 
 **Favorites** beside the filter leaves only them and says how many the playlist

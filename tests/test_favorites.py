@@ -33,7 +33,7 @@ def test_missing_file_is_empty():
     seen = s.snapshot()
     assert seen.steam is None and seen.read_at is None and seen.problem == ""
     assert seen.value(WORKSHOP) is None and seen.value("X:/reserve/a") is False
-    assert not s.imported() and not s.path.exists()
+    assert not seen.imported and not s.path.exists()
     assert FavoritesStore().path == TMP / "data" / "favorites.sqlite"
 
 
@@ -54,9 +54,9 @@ def test_copy_and_workshop_are_separate():
     s.replace_steam(["123"], time.time())
     assert s.snapshot().value(WORKSHOP) is True and s.snapshot().value(COPY) is False
     s.set_steam("123", False)
-    s.carry(True, COPY)
+    s.carry_many({COPY: True})
     assert s.snapshot().value(WORKSHOP) is False and s.snapshot().value(COPY) is True
-    s.carry(False, COPY)
+    s.carry_many({COPY: False})
     assert s.snapshot().value(COPY) is False
 
 
@@ -128,6 +128,20 @@ def test_never_read_is_not_empty():
     assert before < seen.read_at == started
 
 
+def test_an_empty_list_replaces_none_unasked():
+    s = store("emptied")
+    s.replace_steam(["1"], time.time())
+    before = s.snapshot()
+    try:
+        s.replace_steam([], time.time())
+        raise AssertionError("an empty list was taken")
+    except OSError as err:
+        assert "no favorites" in str(err)
+    assert s.snapshot() == before
+    s.replace_steam([], time.time(), empty=True)
+    assert s.snapshot().steam == frozenset()
+
+
 def test_click_during_read_wins():
     s = store("click")
     s.set_steam("1", True)                      # before the read: the list already knows
@@ -194,8 +208,7 @@ def test_unreadable_file_is_kept():
         assert seen.is_local("a") is False
         for write in (lambda: s.set_local("b", True), lambda: s.set_steam("1", True),
                       lambda: s.set_gone("1", True), lambda: s.replace_steam(["1"], 0),
-                      lambda: s.carry(True, COPY), lambda: s.import_copies(["b"]),
-                      s.imported):
+                      lambda: s.carry_many({COPY: True}), lambda: s.import_copies(["b"])):
             try:
                 write()
                 raise AssertionError("an unreadable file was accepted")
@@ -228,7 +241,7 @@ def test_import_once():
     s = store("import")
     assert not s.snapshot().imported
     assert s.import_copies(iter(["A", "b"])) is True
-    assert s.imported() and s.snapshot().imported and s.snapshot().local == {"a", "b"}
+    assert s.snapshot().imported and s.snapshot().local == {"a", "b"}
     s.set_local("a", False)
     assert s.import_copies(["a", "c"]) is False
     assert s.snapshot().local == {"b"}

@@ -488,7 +488,7 @@ class Hearts:
         self.readings = [SimpleNamespace(monitor=f"Monitor{n}", playlist="evening", seen=4, total=20, percent=20,
                                          current=f"X:/walls/{n}/a.mp4", current_title=f"Wall {n}")
                          for n in range(1, monitors + 1)]
-        self.asked = []
+        self.asked, self.changed = [], []
         self.widget = DesktopWidget(store)
         self.widget.favorite_requested.connect(self.answer)
         self.tell()
@@ -503,9 +503,11 @@ class Hearts:
                  for folder, on in self.state.items()}
         self.widget.render(self.readings, {}, self.readings[0], favorites=marks)
 
-    def answer(self, folder):
+    def answer(self, folder, on):
         self.asked.append(folder)
-        self.state[folder] = not self.state[folder]
+        if self.state[folder] is not on:
+            self.state[folder] = on
+            self.changed.append(folder)
         self.tell()
 
     def heart(self, row=0):
@@ -674,15 +676,16 @@ with patch.object(hearts.widget, "_menu", create=True):
     hearts.widget._menu.close()
 menu = hearts.widget.build_menu()
 hearts.asked.clear()
+hearts.changed.clear()
 hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
 hearts.tell()
 menu.actions()[2].trigger()
 check("a mark changed from elsewhere under the open menu is not turned into the opposite of its words",
-      not hearts.asked)
+      not hearts.changed)
 hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
 hearts.tell()
 menu.actions()[2].trigger()
-check("while one that is again what the menu says is changed", hearts.asked == ["X:/walls/1"])
+check("while one that is again what the menu says is changed", hearts.changed == ["X:/walls/1"])
 hearts.state["X:/walls/1"] = None
 hearts.asked.clear()
 hearts.tell()

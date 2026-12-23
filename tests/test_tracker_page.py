@@ -1662,6 +1662,17 @@ check("a read in the background that fails is a line, not a toast", toasts() == 
       and window.status.text() == "Steam's favorites were not read: Steam is not running")
 service.read_done.emit()
 check("which the next good read takes away", window.status.text() == stood)
+service.read_failed.emit("Steam is not running")
+service.changed.emit()
+check("another change does not", window.status.text().startswith("Steam's favorites were not read"))
+service.read_at += 60
+service.changed.emit()
+check("but the tray's good read does", window.status.text() == stood)
+service.copies_failed.emit("the file is in use")
+service.read_at += 60
+service.changed.emit()
+check("and that one leaves another line alone", window.status.text().startswith("The old copies got no hearts"))
+window.status_binding.set_note("")
 job = services_module.begin("rotator", "Run 40", activity="run")
 service.read_failed.emit("Steam is not running")
 check("it waits while something runs", window.status.state() == "running")

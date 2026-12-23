@@ -30,6 +30,7 @@ class FakeFavorites(QObject):
         self.gone: set[str] = set()     # ids Steam no longer has
         self.copies_pending = False     # True: the old copies have no hearts yet
         self.reads_ended = 0
+        self.read_at = 1.0              # when Steam's list was read; the other process may do it
         self.reads_asked = 0
         self.calls: list[tuple] = []
 
@@ -51,9 +52,6 @@ class FakeFavorites(QObject):
     def in_steam(self, folder):
         table, item = mark_key(folder)
         return table == "steam" and item not in self.gone
-
-    def count(self, folders):
-        return sum(self.value(folder) is True for folder in folders)
 
     def toggle(self, folder):
         self.calls.append(("toggle", folder))

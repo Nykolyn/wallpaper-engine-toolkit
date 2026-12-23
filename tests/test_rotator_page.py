@@ -927,6 +927,18 @@ check("and plays on its row", (fav_table.mark_change(row) or ("",))[0] == "add")
 check("the counts follow", wait_for(lambda: "4 favorites" in fav_page.summary.items())
       and fav_page.favorites.button.note() == "4")
 
+fact_reads: list = []
+fav_page._facts_timer.stop()
+fav_page._facts_timer.timeout.connect(lambda: fact_reads.append(1))
+fav_click("cedar")
+check("and the split's, which say how many have quota", wait_for(lambda: fact_reads == [1]))
+fav_page.state = "running"
+fact_reads.clear()
+fav_click("cedar")
+wait_for(lambda: False, SETTLED)
+check("which a run leaves alone", not fav_page._facts_timer.isActive() and fact_reads == [])
+fav_page.state = "idle"
+
 counted: list = []
 real_folders = fav_model.folders
 fav_model.folders = lambda: counted.append(1) or real_folders()

@@ -423,6 +423,49 @@ def test_failed_read_keeps_the_list():
         assert c.reads == [False], "said once, with the new list in place"
 
 
+def test_an_empty_answer_is_taken_only_when_asked_for():
+    for joined in (False, True):
+        with Case(f"empty{joined}", listed=["1"]) as c:
+            c.steam.favorites.clear()
+            c.ahead = 25 * 3600
+            c.service.refresh()
+            wait_for(lambda: c.said)
+            assert c.said[0][0] == "read failed" and "no favorites" in c.said[0][1] and c.reads == []
+            assert c.service.value(ONE) is True and c.store.snapshot().steam == {"1"}
+            c.service.refresh()
+            c.settle()
+            assert c.steam.connects == 1, "a failed read: not at once again"
+            if joined:                              # Refresh, pressed while an unforced read runs
+                c.ahead += 3601
+                c.steam.go.clear()
+                c.service.refresh()
+                wait_for(c.steam.waiting.is_set)
+            c.service.refresh(force=True)
+            c.steam.go.set()
+            wait_for(lambda: c.reads)
+            assert c.store.snapshot().steam == frozenset() and c.service.value(ONE) is False and len(c.said) == 1
+
+
+def test_an_account_without_favorites_is_read_too():
+    with Case("none", known=False) as c:
+        c.service.refresh()
+        wait_for(lambda: c.reads)
+        assert c.store.snapshot().steam == frozenset() and c.service.state(ONE) == "off" and c.said == []
+
+        # but it is no list to mark the old copies by, once and for ever
+        assert not c.service.copies_pending
+        c.service.import_copies([{"1": FolderInfo("1")}])
+        c.service.toggle("X:/reserve/z")            # served after it
+        wait_for(lambda: c.store.snapshot().is_local("z"))
+        assert not c.store.snapshot().imported
+        c.steam.favorites.add("1")
+        c.service.refresh(force=True)
+        wait_for(lambda: c.service.copies_pending)
+        c.service.import_copies([{"1": FolderInfo("1")}])
+        wait_for(lambda: not c.service.copies_pending)
+        assert c.store.snapshot().is_local("1")
+
+
 def test_a_forced_read_is_not_lost_in_one_that_will_not_be_made():
     """A page may wait for the end of the read it forced."""
     with Case("forced", listed=["1"]) as c:

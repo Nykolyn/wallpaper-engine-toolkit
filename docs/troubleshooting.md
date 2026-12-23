@@ -104,6 +104,10 @@ your Steam favorites get their hearts again, but any other local heart is lost.
 - **All of them.** The file [cannot be read](#the-favorites-cannot-be-read). For a
   moment after the start it is only that it has not been read yet.
 
+After signing in to another Steam account, press Refresh: it reads that account's
+favorites. *Steam named no favorites, but … were known* means that Steam answered with an
+empty list; the old one stays until you press Refresh and Steam says so again.
+
 ## Copies of my Steam favorites have no hearts
 
 A copy and its Workshop wallpaper are separate: a heart given to one later does not

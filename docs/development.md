@@ -255,7 +255,8 @@ file functions to raise there):
   `FavoritesWatch`, one per window, polls every two seconds while one of its pages
   is on screen and the window is not minimised, and says a refusal, an unreadable
   file and a failed read: a toast if any page's Refresh asked for it
-  (`FavoriteMarks.asked`), else `StatusBinding.set_note` until `read_done`. Fixtures take `FixtureFavorites`. The first
+  (`FavoriteMarks.asked`), else `StatusBinding.set_note` until `read_done`, or until the list is newer because the
+  tray has read it. Fixtures take `FixtureFavorites`. The first
   `refresh()` is the window's, `theme.FAVORITES_READ_DELAY` after its pages.
 - The rename of Mark [protected] is
   `protect_folder(folder)` on a thread of the page's own `_Offload` (the
@@ -686,7 +687,7 @@ release job to download them. Published release assets are retained separately.
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
 | `test_favorites.py` | the favorites file: a copy and its Workshop item apart, a mark that follows a move and a `[protected]` rename, two processes writing at once, a click during a read, an older read, items Steam no longer has, a file that cannot be read left as it is, a job's marks and a file in use, the old copies marked once |
 | `test_steam_favorites.py` | favorites through a made-up `steam_api64.dll`: reading page by page, letting go between groups, a list that changes meanwhile, a short read an error, a change accepted, refused, unanswered or of an item that is gone |
-| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word and says which request it answers, one connection for a whole read, and stopping in the middle |
+| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, an empty answer taken only when forced, a forced read that always ends with a word and says which request it answers, one connection for a whole read, and stopping in the middle |
 | `test_steam_child.py` | the process that asks Steam: the real `run_app.py --steam-favorites` with python.exe and pythonw.exe, up to Steam (hello, the end of its input, idling, nothing of Qt or the data folder loaded); then `fake_steam_child.py`, the same with a made-up Steam: answers and refusals across the pipe, one that dies, hangs or outlives the one who asked, no console window, and the service reading and stopping without loading the library |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |

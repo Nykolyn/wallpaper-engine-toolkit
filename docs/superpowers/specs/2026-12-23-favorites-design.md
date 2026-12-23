@@ -90,7 +90,8 @@ folder and its copy in the reserve usually have the same name, and their marks
 must not meet. Pages show the cache at once and it is read again in the background
 when it is older than a day as the window opens, and on Refresh. A partial read
 never replaces a whole one. A click made during a read wins over what that read
-returns. Clicks made meanwhile go between groups of pages;
+returns. An empty answer replaces a list that has some only on Refresh, and never
+starts the marking of the copies. Clicks made meanwhile go between groups of pages;
 Steam may show Wallpaper Engine as running meanwhile. Steam is asked by a process that
 lives for seconds, because Steam counts a process as the running game until it ends. Without Steam the cached
 values stay visible, and a click on a Workshop wallpaper says that Steam is not

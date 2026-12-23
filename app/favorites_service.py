@@ -73,6 +73,7 @@ class FavoritesService(QObject):
         self._look_asked = True
         self._read_asked: bool | None = None                    # True: forced
         self._reading = False
+        self._read_forced = False                               # the read under way was
         self._read_number = 0                                   # of the last read begun
         self._stop_at: float | None = None
         self._copies: list[dict] | None = None                  # folders to look for copies in
@@ -108,10 +109,16 @@ class FavoritesService(QObject):
         return self._seen is not None
 
     @property
+    def read_at(self) -> float | None:
+        """When Steam's list was last read whole, by this process or the other one."""
+        return self._seen.read_at if self._seen is not None else None
+
+    @property
     def copies_pending(self) -> bool:
-        """Whether Steam's list is whole and the copies made before have no hearts yet."""
+        """Whether Steam's list names favorites and the copies made before have no hearts
+        yet. That is done once, so an empty list, true or not, must not use it up."""
         seen = self._seen
-        return seen is not None and not seen.problem and seen.steam is not None and not seen.imported
+        return seen is not None and not seen.problem and bool(seen.steam) and not seen.imported
 
     def import_copies(self, folders: Iterable[dict]) -> None:
         """Give those copies their hearts, once; `folders` is each root's part of the index."""
@@ -144,9 +151,6 @@ class FavoritesService(QObject):
         table, item = mark_key(folder)
         return table == "steam" and not (self._seen is not None and item in self._seen.gone)
 
-    def count(self, folders: Iterable[str]) -> int:
-        return sum(self.value(folder) is True for folder in folders)
-
     def toggle(self, folder: str) -> None:
         on = self.value(folder)
         if on is None or self._stopped():
@@ -168,6 +172,7 @@ class FavoritesService(QObject):
         has come to it."""
         with self._wake:
             if self._reading:
+                self._read_forced = self._read_forced or force
                 return self._read_number
             self._read_asked = force or bool(self._read_asked)
             self._wake.notify()
@@ -328,6 +333,7 @@ class FavoritesService(QObject):
         with self._wake:
             if fresh and not (force or self._read_asked):
                 return
+            self._read_forced = force or bool(self._read_asked)
             self._read_asked = None     # one forced meanwhile is this one
             self._reading = True
             self._read_number += 1
@@ -337,7 +343,7 @@ class FavoritesService(QObject):
                 raise OSError(self._latest.problem)     # there is nowhere to keep the list
             ids = read_favorites(connect=self._for_pages, between=self._serve_between,
                                  cancelled=self._stopped)
-            self._store.replace_steam(ids, started)
+            self._store.replace_steam(ids, started, empty=self._read_forced)
             self._failed_at = None
         except Exception as err:  # noqa: BLE001 — the old list stays, and the pages say why
             self._failed_at = self._clock()
@@ -352,7 +358,7 @@ class FavoritesService(QObject):
         if self._look():
             self._tell()
         seen = self._latest
-        if (seen.problem or seen.steam is None or seen.imported
+        if (seen.problem or not seen.steam or seen.imported
                 or _within(self._copies_failed_at, self._clock(), self.RETRY_AFTER)):
             return
         names = {identity(name) for folders in roots

@@ -63,6 +63,8 @@ itself, and the [Tracker](tracker.md) tells you when it is done.
 
 The left column is the run; the right, one table with three views.
 
+![Before a run: the folders, the split of the batch and what the run will do on the left, the reserve with its favorites on the right (made-up data)](images/rotator-idle.png)
+
 **Before a run** the left column is **Next run** — the folders, the batch, its
 split, the draw and the playlist switch — and **What a run does**: the run's
 steps, each with what it will do this time, counted from the folders as they are

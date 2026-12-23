@@ -69,8 +69,9 @@ CLOCK_TICK_MS = 1000
 # A restart found later than this (the tray was not running) is not news any more.
 RESTART_NOTICE_SECONDS = 15 * 60
 # How often the service is asked to read Steam's list of favorites. It leaves one that is
-# less than a day old alone; Steam is often not up yet a minute after logon.
-FAVORITES_FIRST_SECONDS, FAVORITES_EVERY_SECONDS = 60, 3600
+# less than a day old alone; Steam is often not up yet a minute after logon. After a read
+# that failed the service waits an hour, which an ask on the hour would just miss.
+FAVORITES_FIRST_SECONDS, FAVORITES_EVERY_SECONDS = 60, 3660
 # The icon's fill is the time to the next wallpaper change, which moves by the
 # second, so the icon is redrawn only when the fill crosses one of
 # ``tray_icon.FILL_STEPS``: whole pixels of the largest size, a new icon every
@@ -262,9 +263,11 @@ class TrackerTray:
             log(f"favorites: Steam's list was not read: {failure}")
         self._read_failure = failure
 
-    def _toggle_favorite(self, key: str, folder: str) -> None:
-        self._clicked[folder] = key
-        self.favorites.toggle(folder)
+    def _set_favorite(self, key: str, folder: str, on: bool) -> None:
+        """What a widget's heart or menu said. Its mark may have changed since the menu opened."""
+        if self.favorites.value(folder) is (not on):
+            self._clicked[folder] = key
+            self.favorites.toggle(folder)
 
     def _play_favorite(self, folder: str, _how: str) -> None:
         widget = self.widgets.get(self._clicked.get(folder))
@@ -325,7 +328,7 @@ class TrackerTray:
                 widget.settings_requested.connect(lambda: self.open_toolkit("Widget"))
                 widget.visibility_changed.connect(lambda on, key=key: self._profile_visibility(key, on))
                 widget.player_requested.connect(self._player)
-                widget.favorite_requested.connect(lambda folder, key=key: self._toggle_favorite(key, folder))
+                widget.favorite_requested.connect(lambda folder, on, key=key: self._set_favorite(key, folder, on))
                 self.widgets[key] = widget
             widget = self.widgets[key]
             widget.paused, widget.running = paused, running

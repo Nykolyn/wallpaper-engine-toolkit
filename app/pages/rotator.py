@@ -2310,7 +2310,7 @@ class RotatorPage(Page):
 
     def _library_walked(self, report) -> None:
         # a replaced worker's signal can still be on its way
-        if self.sender() is self._library and report.complete and not report.missing:
+        if self._library is not None and self.sender() is self._library and report.complete and not report.missing:
             self._walked = self._library_roots
             self._mark_copies()
 
@@ -2391,6 +2391,8 @@ class RotatorPage(Page):
         if self.view != "history" and self.models[self.view].filter_outdated():
             self.tables[self.view].resort()
         self._render_table_bars()
+        if self.state != "running":
+            self._facts_timer.start()   # the split says how many favorites have quota
 
     def show_view(self, view: str) -> None:
         """Reserve, Current or History, in the table."""

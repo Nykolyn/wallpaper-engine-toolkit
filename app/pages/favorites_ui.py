@@ -322,6 +322,7 @@ class FavoritesWatch(QObject):
         self._window, self._service, self._pages = window, service, pages
         self._problem = ""
         self._asked = False                 # Refresh was pressed: a failure is worth a toast
+        self._unread: tuple | None = None   # the line says "not read": how old the list was then
         self._timer = QTimer(self, interval=POLL_MS)
         self._timer.timeout.connect(service.poll)
         service.changed.connect(self._changed)
@@ -350,6 +351,8 @@ class FavoritesWatch(QObject):
             self._timer.start()
 
     def _changed(self) -> None:
+        if self._unread is not None and self._unread != (self._service.read_at,):
+            self._set_note("")              # the other process has read it since
         problem, self._problem = self._problem, self._service.problem
         if self._problem and self._problem != problem:
             self._window.toasts.show_toast(
@@ -376,10 +379,10 @@ class FavoritesWatch(QObject):
             self._service.toggle(folder)
 
     def _copies_failed(self, reason: str) -> None:
-        self._window.status_binding.set_note(f"The old copies got no hearts: {reason}")
+        self._set_note(f"The old copies got no hearts: {reason}")
 
     def _copies_marked(self, count: int) -> None:
-        self._window.status_binding.set_note("")
+        self._set_note("")
         are = "is" if count == 1 else "are"
         self._window.toasts.show_toast(
             f"{fmt.counted(count, 'copy', 'copies')} of your Steam favorites {are} marked", "ok")
@@ -389,7 +392,7 @@ class FavoritesWatch(QObject):
 
     def _read_done(self) -> None:
         self._asked = False
-        self._window.status_binding.set_note("")
+        self._set_note("")
 
     def _read_failed(self, reason: str) -> None:
         words = f"Steam's favorites were not read: {reason}"
@@ -397,7 +400,12 @@ class FavoritesWatch(QObject):
             self._asked = False
             self._window.toasts.show_toast(_sentence(words), "warn")
         else:
-            self._window.status_binding.set_note(words)
+            self._set_note(words)
+            self._unread = self._service.read_at,
+
+    def _set_note(self, words: str) -> None:
+        self._unread = None
+        self._window.status_binding.set_note(words)
 
 
 def _sentence(reason: str) -> str:

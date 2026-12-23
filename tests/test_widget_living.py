@@ -479,7 +479,7 @@ for row in rows:
 both("off")
 ended()
 desk.widget.favorite_requested.connect(desk.widget.play_favorite)       # the tray's part
-desk.widget._ask_favorite(folder, "Monitor2")
+desk.widget._ask_favorite(folder, "Monitor2", True)
 check("two monitors with one wallpaper: only the heart that was clicked plays", both("saving-on") == ["quiet", "add"])
 ended()
 desk.widget.play_favorite(folder)
