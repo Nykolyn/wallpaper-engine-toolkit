@@ -111,7 +111,7 @@ Facts, checked read-only against the live DLL on 2026-12-23: accessors `SteamAPI
   - `Config` fields `favorite_share: int = 10`, `favorite_unit: str = "percent"`, `multiplier_share: int = 10`, `multiplier_unit: str = "percent"`; units `percent | number`; shares accept 0, a percentage above 100 or a wrong type falls back to the default; `count` still needs 1 or more.
   - `core.share_size(value: int, unit: str, batch: int) -> int` — `ceil(batch * value / 100)` in integers, or `min(value, batch)`.
   - `@dataclass(frozen=True) core.Split: batch, favorites, multiplied, rest, favorites_asked, multiplied_asked, favorites_ready, multiplied_ready: int`.
-  - `core.split_batch(config, *, available: int, favorites: int, multiplied: int, both: int) -> Split`; the counts are wallpapers with quota. Favorites first; `multiplied` gets at most what is left of the batch and at most `multiplied - min(favorites taken, both)`, the number that is certain.
+  - `core.split_batch(config, *, available: int, favorites: int, multiplied: int, both: int) -> Split`; the counts are wallpapers with quota. Favorites first; `multiplied` gets at most what is left of the batch and at most `multiplied - min(favorites taken, both)`, the number that is certain before the draw. The run sizes its second race from what is really left after the favorites are picked, so it brings at least this many.
   - `Rotator.preview()` gains `split: Split` and `favorites_problem: str`; `Rotator.drawn_favorites`, `Rotator.drawn_multiplied`: int, of the folders moved in.
   - `RunMeta.favorites: int = 0`, `RunMeta.multiplied: int = 0`.
 
