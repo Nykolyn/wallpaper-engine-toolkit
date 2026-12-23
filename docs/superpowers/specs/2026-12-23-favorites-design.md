@@ -90,9 +90,9 @@ folder and its copy in the reserve usually have the same name, and their marks
 must not meet. Pages show the cache at once and it is read again in the background
 when it is older than a day as the window opens, and on Refresh. A partial read
 never replaces a whole one. A click made during a read wins over what that read
-returns. The read lets go of the Steam connection between groups of pages, so a
-click or a subscription does not wait for it; Steam may show Wallpaper Engine as
-running meanwhile, as it does for a subscription today. Without Steam the cached
+returns. Clicks made meanwhile go between groups of pages;
+Steam may show Wallpaper Engine as running meanwhile. Steam is asked by a process that
+lives for seconds, because Steam counts a process as the running game until it ends. Without Steam the cached
 values stay visible, and a click on a Workshop wallpaper says that Steam is not
 running.
 
@@ -170,7 +170,8 @@ the counts; `history.json` keeps its shape.
   the light moving, 0.9–1.3 % without. The rule it lives by, *nothing runs Python per
   frame*, gets this exception in
   [a decision note of its own](../../decisions/2026-12-23-living-widget-glass.md).
-- The Steam connection is one at a time, shared with subscribing.
+- There can be one Steam connection at a time in a process. Subscribing uses the
+  window's; favorites have a process of their own.
 - The tables are already wider than their panel, so the mark must be visible
   without scrolling sideways. A click on a row opens its folder, so the mark
   needs a target of its own.

@@ -29,6 +29,10 @@ Toolkit keeps, whatever id the copy's name or `project.json` has.
   longer has, which Steam cannot store. The three are apart, because a Workshop
   folder and its copy usually have the same name. A file that cannot be read is
   reported, never replaced.
+- **Steam is asked by a process of its own that ends in seconds**, for the window
+  and the tray alike: the program itself, started as `--steam-favorites`. It is
+  started for a click or a read, does a whole read alone, and ends when it is let go,
+  when the one who asked is gone, or after three idle seconds.
 
 **Why.** Wallpaper Engine's favorite is Steam's Workshop favorite, and it has none
 for a local wallpaper, while everything the Rotator draws is a local copy. Steam
@@ -44,7 +48,18 @@ folders were copies of favorites. Marking them again would bring back hearts
 removed since. SQLite, not JSON, because two processes write: each changes one
 row, and neither overwrites the other's.
 
-**Consequences.** A click on a Workshop wallpaper's heart changes the owner's Steam
+Steam counts a process as the running game from its first `SteamAPI_Init` until that
+process ends. Its own `gameprocess_log` shows it: twelve `SteamAPI_Shutdown` calls
+within one read did not end it. A tray that lives all day would have shown the owner as
+playing Wallpaper Engine all day, gathered play time, and kept `steam_api64.dll` loaded,
+so that an update of Wallpaper Engine could not replace it. Wallpaper Engine itself does
+the same for its language (`wallpaperui.exe -op getsteamlanguage`). A start costs about
+0.1 s.
+
+**Consequences.** Steam shows Wallpaper Engine as running for the half minute of a read
+and for a few seconds after a click. The window's older calls (subscribing, To reserve's
+check, unsubscribing) are still made in the window, so Steam counts it until it is
+closed. A click on a Workshop wallpaper's heart changes the owner's Steam
 account and needs Steam running; a rotation never does. A copy and its original
 are changed apart. Restoring the file from a backup is the only way to get lost
 local hearts back. The walk is the Rotator page's, so old copies are marked once

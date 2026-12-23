@@ -233,9 +233,9 @@ check("from its own folder, at normal priority, with external's environment",
       kwargs.get("cwd") == str(install) and kwargs.get("creationflags", 0) & 0x20
       and "env" not in kwargs)
 
-# Nothing in the app starts a program any other way. window_instance starts
-# the toolkit itself, which is meant to have its setup; external is the way.
-ALLOWED = {"external.py", "window_instance.py"}
+# Nothing in the app starts a program any other way. window_instance and
+# steam_child start the toolkit itself, which is meant to have its setup; external is the way.
+ALLOWED = {"external.py", "window_instance.py", "steam_child.py"}
 LAUNCH = re.compile(r"\bsubprocess\.(Popen|run|call|check_call|check_output)\s*\("
                     r"|\bos\.(startfile|system|spawn\w*|exec\w*|popen)\s*\("
                     r"|\bwebbrowser\.open\w*\s*\(|\bQProcess\b|\bQDesktopServices\.openUrl"

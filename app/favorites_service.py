@@ -5,11 +5,13 @@ The window and the tray have one each, over the file they share
 other one's in the file; Steam's whole list is read again here too. The file and
 Steam are touched on the worker only: what is asked on the GUI thread is answered
 from memory. The tray imports this, so it needs QtCore and nothing of the window.
+Steam itself is asked by a short-lived process (`engines/steam_child.py`).
 """
 from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable
@@ -18,7 +20,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .engines.favorites import Favorites, FavoritesStore, copies_of_favorites, mark_key
 from .engines.multipliers import identity
-from .engines.steam_ugc import FavoriteRefused, SteamUgc, read_favorites
+from .engines.steam_child import SteamChild
+from .engines.steam_ugc import FavoriteRefused, read_favorites
 
 
 @dataclass(frozen=True, eq=False)
@@ -52,7 +55,7 @@ class FavoritesService(QObject):
     STOP_GRACE = 1.5        # seconds stop() gives the clicks not saved yet
 
     def __init__(self, parent: QObject | None = None, *, store: FavoritesStore | None = None,
-                 connect: Callable[..., SteamUgc] = SteamUgc,
+                 connect: Callable[..., SteamChild] = SteamChild,
                  clock: Callable[[], float] = time.time):
         super().__init__(parent)
         self._store = store or FavoritesStore()
@@ -77,7 +80,8 @@ class FavoritesService(QObject):
         # The worker's.
         self._latest: Favorites | None = None
         self._stamp: tuple[int, int] | None = None
-        self._ugc: SteamUgc | None = None
+        self._ugc: SteamChild | None = None
+        self._paging = False                                    # it is asked for a page now
         self._close_at = 0.0
         self._unanswered: set[tuple[str, str]] = set()          # Steam may have done these
         self._owed: dict[str, tuple[bool, bool]] = {}           # Steam did, the file has not: on, gone
@@ -217,6 +221,10 @@ class FavoritesService(QObject):
     def _out_of_time(self) -> bool:
         return self._stop_at is not None and time.monotonic() > self._stop_at
 
+    def _give_up(self) -> bool:
+        """Whether to stop waiting for Steam: a click still has STOP_GRACE, a page has not."""
+        return self._stopped() if self._paging else self._out_of_time()
+
     # ----- the worker -------------------------------------------------------
 
     def _work(self) -> None:
@@ -273,10 +281,9 @@ class FavoritesService(QObject):
 
     def _change_steam(self, click: _Click) -> None:
         item, gone = click.key[1], False
-        if self._ugc is None:
-            self._ugc = self._connect(cancelled=self._out_of_time).connect()
+        steam = self._steam()
         try:
-            self._ugc.set_favorite(item, click.on)
+            steam.set_favorite(item, click.on)
             self._accepted += 1
         except FavoriteRefused as err:
             if not err.gone:
@@ -328,14 +335,14 @@ class FavoritesService(QObject):
         try:
             if self._latest.problem:
                 raise OSError(self._latest.problem)     # there is nowhere to keep the list
-            self._disconnect()          # there is one connection at a time
-            ids = read_favorites(connect=lambda: self._connect(cancelled=self._stopped),
-                                 between=self._serve_between, cancelled=self._stopped)
+            ids = read_favorites(connect=self._for_pages, between=self._serve_between,
+                                 cancelled=self._stopped)
             self._store.replace_steam(ids, started)
             self._failed_at = None
         except Exception as err:  # noqa: BLE001 — the old list stays, and the pages say why
             self._failed_at = self._clock()
             reason = str(err) or type(err).__name__
+        self._disconnect()
         with self._wake:
             self._reading = False
         self._look()
@@ -365,8 +372,21 @@ class FavoritesService(QObject):
     def _serve_between(self) -> int:
         before = self._accepted
         self._serve()
-        self._disconnect()
         return self._accepted - before
+
+    def _steam(self) -> SteamChild:
+        if self._ugc is None:
+            self._ugc = self._connect(cancelled=self._give_up).connect()
+        return self._ugc
+
+    @contextmanager
+    def _for_pages(self):
+        """A read's connection is kept from group to group, and by the clicks between them."""
+        self._paging = True
+        try:
+            yield self._steam()
+        finally:
+            self._paging = False
 
     def _disconnect(self) -> None:
         if self._ugc is not None:

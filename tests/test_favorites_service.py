@@ -8,8 +8,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -25,7 +24,6 @@ HEAVY = [m for m in sys.modules if m.startswith(("app.ui", "app.pages", "PySide6
 
 from PySide6.QtCore import QCoreApplication                              # noqa: E402
 
-from app.engines import steam_ugc                                        # noqa: E402
 from app.engines.favorites import FavoritesStore                         # noqa: E402
 from app.engines.library_index import FolderInfo                         # noqa: E402
 from app.engines.steam_ugc import PAGE_SIZE, FavoriteRefused, UgcError   # noqa: E402
@@ -165,11 +163,10 @@ def test_the_tray_stays_light():
 def test_value_changes_at_once():
     with Case("once") as c:
         c.steam.go.clear()
-        assert c.service.state(ONE) == "off" and c.service.count([ONE, WORKSHOP + "2"]) == 0
+        assert c.service.state(ONE) == "off"
         c.service.toggle(ONE)
         assert c.service.value(ONE) is True and c.service.state(ONE) == "saving-on"
         assert c.said == [(ONE, "add")] and c.shown == [True]
-        assert c.service.count([ONE, WORKSHOP + "2"]) == 1
         c.steam.go.set()
         wait_for(lambda: c.service.state(ONE) == "on")
         assert c.steam.favorites == {"1"} and c.store.snapshot().value(ONE) is True
@@ -262,6 +259,7 @@ def test_click_during_a_read():
         c.settle()
         pages = [("page", n) for n in range(26)]
         assert c.steam.log == [*pages[1:11], ("1", True), *pages[10:21], *pages[20:26]]
+        assert c.steam.connects == 1 and not c.steam.open, "one process for the whole read and its clicks"
         assert c.said == [(ONE, "add"), ("X:/reserve/a", "add")]
         assert c.store.snapshot().steam == {*many, "1"} and c.service.value(ONE) is True
         assert c.service.value("X:/reserve/a") is True
@@ -307,7 +305,7 @@ def test_a_read_while_a_click_holds_the_connection():
         c.service.refresh(force=True)
         wait_for(lambda: ("page", 1) in c.steam.log and not c.service._reading)
         c.settle()
-        assert not c.steam.open and c.steam.connects == 2 and c.said == [(ONE, "add")]
+        assert not c.steam.open and c.steam.connects == 1 and c.said == [(ONE, "add")]
         assert c.store.snapshot().steam == {"1", "2"}
 
 
@@ -464,34 +462,6 @@ def test_in_steam():
         assert c.service.value(ONE) is True
 
 
-def test_a_job_and_a_read_take_turns_with_steam():
-    """The real connection and its lock, over a made-up library."""
-    lib = SimpleNamespace(SteamAPI_InitFlat=Mock(return_value=0), SteamAPI_Shutdown=Mock(),
-                          SteamAPI_SteamUGC_v020=Mock(return_value=1))
-    def page(_self, n):
-        time.sleep(0.005)
-        return [str(i) for i in range((n - 1) * PAGE_SIZE, n * PAGE_SIZE)], 80 * PAGE_SIZE
-    with patch.object(steam_ugc, "find_steam_api", return_value=TMP / "steam_api64.dll"), \
-         patch.object(steam_ugc.ctypes, "CDLL", return_value=lib), \
-         patch.object(steam_ugc.SteamUgc, "_bind"), patch.object(steam_ugc.SteamUgc, "favorites_page", page):
-        service = FavoritesService(store=FavoritesStore(TMP / "turns" / "favorites.sqlite"))
-        ended, turns = [], []
-        service.read_done.connect(lambda: ended.append(True))
-        def job():
-            while not ended:
-                with steam_ugc.SteamUgc():
-                    turns.append(len(ended))
-                time.sleep(0.01)
-        service.refresh(force=True)
-        thread = threading.Thread(target=job, daemon=True)
-        thread.start()
-        wait_for(lambda: ended)
-        thread.join(5)
-        service.stop()
-    assert not thread.is_alive(), "the job waits for ever"
-    assert turns and turns[0] == 0, "the job waited for the whole read"
-
-
 def test_the_list_is_dated_before_its_first_page():
     with Case("dated", listed=["1"]) as c:
         asked = []
@@ -565,7 +535,7 @@ def test_no_copies_is_done_too():
         c.service.copies_marked.connect(marked.append)
         c.service.import_copies([{"a": FolderInfo("a")}])
         wait_for(lambda: not c.service.copies_pending)
-        assert marked == [] and c.store.imported()
+        assert marked == [] and c.store.snapshot().imported
 
 
 def test_copies_wait_for_a_whole_read():
@@ -579,7 +549,7 @@ def test_copies_wait_for_a_whole_read():
         c.service.import_copies([{"1": FolderInfo("1")}])
         c.service.toggle("X:/reserve/z")        # served after it
         wait_for(lambda: c.store.snapshot().is_local("z"))
-        assert not c.store.imported() and not c.store.snapshot().is_local("1")
+        assert not c.store.snapshot().imported and not c.store.snapshot().is_local("1")
         steam.down = ""
         c.service.refresh(force=True)
         wait_for(lambda: c.service.copies_pending)

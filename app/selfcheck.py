@@ -35,6 +35,7 @@ def run() -> tuple[bool, str]:
                         ("app.engines.review_flow",
                          "a scan as one flow, carrying on, review_last.json"),
                         ("app.engines.steam_ugc", "subscribing from the gallery"),
+                        ("app.engines.steam_child", "favorites through Steam, in a process that ends"),
                         ("app.secrets", "the stored Steam key"),
                         ("PySide6.QtNetwork", "one window, raised from the tray"),
                         ("app.window_instance", "starting the window on its own"),
@@ -113,6 +114,10 @@ def run() -> tuple[bool, str]:
         ok = False
         lines.append(f"BROKEN  other programs: {type(err).__name__}: {err}")
 
+    fine, line = steam_process()
+    ok = ok and fine
+    lines.append(line)
+
     # The gallery fetches its previews itself, with urllib on a worker thread,
     # and swallows whatever goes wrong because a missing preview is not worth a
     # traceback. That is fine until every preview fails, which looks exactly
@@ -138,6 +143,20 @@ def run() -> tuple[bool, str]:
     report = "\n".join(lines)
     report_path().write_text(report + "\n", encoding="utf-8")
     return ok, report
+
+
+def steam_process() -> tuple[bool, str]:
+    """Whether this program, started as the process that asks Steam about favorites,
+    answers. Steam is not contacted. In a build that is the exe itself, without a console."""
+    from .engines.steam_child import SteamChild
+    child = SteamChild()
+    try:
+        child.start()
+        return True, "ok      Steam's favorites  (the process that asks for them starts and answers)"
+    except Exception as err:  # noqa: BLE001 — the message is the point
+        return False, f"BROKEN  Steam's favorites: {type(err).__name__}: {err}"
+    finally:
+        child.close()
 
 
 def report_path() -> Path:

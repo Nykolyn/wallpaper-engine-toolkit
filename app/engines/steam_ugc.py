@@ -15,10 +15,15 @@ module was written, with a read-only call:
     ISteamUGC pointer -> 0x15a81c20000
     GetNumSubscribedItems -> 1283          (1 288 folders on disk)
 
-**What this costs.** The process has to declare app id 431960 while the API is
-open, so Steam may show Wallpaper Engine as running. The connection is
-therefore opened for the length of one action and closed again, rather than
-held for the session. Valve does not sanction using an app id you do not own:
+**What this costs.** The process has to declare app id 431960, and Steam counts
+it as the running game from its first ``SteamAPI_Init`` until the *process* ends:
+Steam's own gameprocess_log shows twelve shutdowns within one read that did not end
+it. The library stays loaded as well, so an update of Wallpaper Engine cannot
+replace it. So whatever lives long must not come here: favorites, which the
+tray asks for too, go through a process that lives for seconds (`steam_child`).
+The window's own calls (subscribing, To reserve's check, unsubscribing) are made
+in the window, and the connection is opened for the length of one action, because
+there can be one at a time in a process. Valve does not sanction using an app id you do not own:
 this is not a safety or licensing problem — the account, the machine and the
 copy of Wallpaper Engine are all the user's, and workshop items are free — but
 it is unsupported, and a Steam update could stop it working without warning.
@@ -37,8 +42,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
-
-from .tracker import find_we_config
 
 APP_ID = 431960
 UGC_ACCESSOR = "SteamAPI_SteamUGC_v020"
@@ -136,23 +139,20 @@ class ItemState:
 
 def find_steam_api(hint: str | Path | None = None) -> Path | None:
     """Wallpaper Engine's copy of the Steamworks DLL, if it is installed."""
-    candidates: list[Path] = []
-    if hint:
-        candidates.append(Path(hint))
+    if hint and Path(hint).is_file():
+        return Path(hint)
+    # Not at the top: it brings the data folder, which the favorites' own process,
+    # always told the path, has no business with (see steam_child).
+    from .tracker import find_we_config
     config = find_we_config()
-    if config:
-        candidates.append(Path(config).parent / "bin" / "steam_api64.dll")
-    for path in candidates:
-        if path.is_file():
-            return path
-    return None
+    path = Path(config).parent / "bin" / "steam_api64.dll" if config else None
+    return path if path is not None and path.is_file() else None
 
 
 class SteamUgc:
     """The Steamworks user-content interface, opened only while it is needed.
 
-    Used as a context manager, so the app id is declared for the length of one
-    subscription rather than for the whole time the toolkit is running::
+    Used as a context manager, so that the next caller in this process gets its turn::
 
         with SteamUgc() as ugc:
             ugc.subscribe("3796616409")
@@ -473,10 +473,10 @@ def read_favorites(*, connect: Callable[[], SteamUgc] = lambda: SteamUgc(), grou
                    cancelled: Callable[[], bool] = lambda: False) -> set[str]:
     """Every favorite's id, or UgcError: a partial list is never returned.
 
-    Steam is let go of after each ``group`` pages, so a click or a subscription
-    does not wait for the whole read; ``between`` runs while it is closed. It
-    returns how many favorites it changed: those do not make the read start over,
-    and may be missing from the result or still in it.
+    ``connect`` is used anew for each ``group`` pages, and ``between`` runs after
+    it, so a click does not wait for the whole read. ``between`` returns how many
+    favorites it changed: those do not make the read start over, and may be missing
+    from the result or still in it.
     """
     for _attempt in range(2):   # the list may change under a read; once more
         found: set[str] = set()

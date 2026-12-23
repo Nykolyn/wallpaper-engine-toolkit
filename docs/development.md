@@ -69,6 +69,7 @@ app/
 │   ├── reserve.py        current subscription checks, reserve identity lookup and copying
 │   ├── steam_api.py      the Steam Web API
 │   ├── steam_ugc.py      Steamworks, for subscribing and favorites
+│   ├── steam_child.py    favorites asked of Steam in a process that lives for seconds
 │   ├── library.py        what is subscribed now, and what was owned once
 │   ├── library_index.py  every folder of the reserve and myprojects described: library_meta.json
 │   ├── authors_store.py  the authors database: SQLite, snapshots, the journal
@@ -105,6 +106,23 @@ styled=False)` leaves the stylesheet out. The menu's four icons are embedded as
 SVG strings because importing `app.ui.kit.icons` would load the whole kit;
 `test_tray_icon.py` fails if one drifts from the kit's drawing, or if importing
 the tray pulls the window in.
+
+**Steam is asked about favorites in a third process.** Steam counts a process as the
+running game from its first `SteamAPI_Init` until it ends, whatever it shuts down
+before, so neither the window nor the tray may load `steam_api64.dll` for them
+([why](decisions/2026-12-23-favorites-steam-and-local.md)). `FavoritesService` connects
+through `engines/steam_child.SteamChild`, which has the few methods of `SteamUgc` it
+needs and starts `run_app.py --steam-favorites <handle>` (in a build, the exe). That is
+handled at the top of `run_app.py`, before Qt, the mutexes, the data folder and the log.
+Requests and answers are one JSON message each (`hello`, `connect`, `set`, `page`,
+`quit`) over a pipe whose handle the child inherits, not over its stdin and stdout,
+which a windowed program may not have and Steam's library writes to. Hearing from a
+child takes about 0.1 s. It ends when it is let go (killed after 0.3 s), when its pipe
+ends with the process that asked, even in a call that hangs, or after three idle
+seconds; the service lets go of it 1.5 s after a click and after each read. It takes no
+mutex, and the window and the tray end it before they quit, so `--quit` and the
+installer never wait for it. The selfcheck starts one and says whether it answers,
+without contacting Steam.
 
 Creator's page owns a
 `ReadWorker` for source metadata and `BuildSignals` for its callback engine;
@@ -668,7 +686,8 @@ release job to download them. Published release assets are retained separately.
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
 | `test_favorites.py` | the favorites file: a copy and its Workshop item apart, a mark that follows a move and a `[protected]` rename, two processes writing at once, a click during a read, an older read, items Steam no longer has, a file that cannot be read left as it is, a job's marks and a file in use, the old copies marked once |
 | `test_steam_favorites.py` | favorites through a made-up `steam_api64.dll`: reading page by page, letting go between groups, a list that changes meanwhile, a short read an error, a change accepted, refused, unanswered or of an item that is gone |
-| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word and says which request it answers, a job and a read taking turns with the real connection's lock, and stopping in the middle |
+| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word and says which request it answers, one connection for a whole read, and stopping in the middle |
+| `test_steam_child.py` | the process that asks Steam: the real `run_app.py --steam-favorites` with python.exe and pythonw.exe, up to Steam (hello, the end of its input, idling, nothing of Qt or the data folder loaded); then `fake_steam_child.py`, the same with a made-up Steam: answers and refusals across the pipe, one that dies, hangs or outlives the one who asked, no console window, and the service reading and stopping without loading the library |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
 | `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |
