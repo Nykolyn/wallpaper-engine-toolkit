@@ -9,7 +9,8 @@ here, beside it, keyed by the run's id:
     {"3f9a0c1e": {
         "started": "2026-09-30T13:41:00", "finished": "2026-09-30T13:58:12",
         "seconds": 1032.4, "result": "problems", "batch": 1000,
-        "favorites": 100, "multiplied": 100, "protected": 2, "returned_failed": ["a-folder"], "moved_failed": [],
+        "favorites": 100, "multiplied": 100,
+        "protected": 2, "returned_failed": ["a-folder"], "moved_failed": [],
         "playlist": ["Playlist rebuilt with 1000 wallpapers (custom)."],
         "playlist_rebuilt": true, "playlist_problem": "",
         "history_reset": false, "stopped_after": "",

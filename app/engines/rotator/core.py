@@ -6,7 +6,7 @@ import random
 import shutil
 from heapq import nsmallest
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -401,9 +401,8 @@ def delete_broken(paths: list[str], progress: ProgressCallback = _noop) -> list[
 
 def share_size(value: int, unit: str, batch: int) -> int:
     """How many of a batch a share asks for; a percentage is rounded up."""
-    if unit == "percent":
-        return (batch * value + 99) // 100
-    return min(value, batch)
+    wanted = (batch * value + 99) // 100 if unit == "percent" else value
+    return min(wanted, batch)
 
 
 @dataclass(frozen=True)
@@ -424,7 +423,8 @@ class Split:
 def split_batch(config: Config, *, available: int, favorites: int, multiplied: int,
                 both: int) -> Split:
     """The split of a batch drawn from `available` wallpapers with quota, of
-    which `both` are favorites and have a Multiplier above 1."""
+    which `both` are favorites and have a Multiplier above 1: what is certain
+    before the draw, which may bring more with a Multiplier (see `_draw`)."""
     batch = min(config.count, available)
     asked = share_size(config.favorite_share, config.favorite_unit, batch)
     also = share_size(config.multiplier_share, config.multiplier_unit, batch)
@@ -463,40 +463,55 @@ def _split_pools(config: Config, weights: dict, marked: list, multiplied: list,
 
 
 def _draw(weights: dict[str, int], marked: list[str], multiplied: list[str],
-          split: Split) -> list[str]:
-    """Distinct keys, each share first. Exponential races draw by weight without
-    repeating a wallpaper."""
+          split: Split) -> tuple[list[str], Split]:
+    """Distinct keys, each share first, and the split as it was really drawn:
+    how many with a Multiplier are left is known only once the favorites are
+    drawn. Exponential races draw by weight without repeating a wallpaper."""
     picked: list[str] = []
     taken: set[str] = set()
-    for pool, size in ((marked, split.favorites), (multiplied, split.multiplied),
-                       (weights, split.rest)):
+
+    def race(pool, size: int) -> int:
         drawn = nsmallest(size, (key for key in pool if key not in taken),
                           key=lambda key: random.expovariate(weights[key]))
-        picked += drawn
+        picked.extend(drawn)
         taken.update(drawn)
+        return len(drawn)
+
+    first = race(marked, split.favorites)
+    second = race(multiplied, min(split.multiplied_asked, split.batch - first))
+    rest = race(weights, split.batch - first - second)
     random.shuffle(picked)          # so a run stopped part-way is not all favorites
-    return picked
+    return picked, replace(split, multiplied=second, rest=rest)
 
 
-def _share_lines(split: Split) -> list[tuple[str, str]]:
-    """(level, message) for the log: the split, and any share that came short."""
-    out = [("INFO", f"{split.favorites} favorites · {split.multiplied} with a Multiplier · "
-                    f"{split.rest} drawn from the rest")]
-    if split.favorites < split.favorites_asked:
+def _share_lines(split: Split) -> list[str]:
+    """For the log: the split as drawn, and any share that came short."""
+    out = [f"{split.favorites} favorites · {split.multiplied} with a Multiplier · "
+           f"{split.rest} drawn from the rest"]
+    short = split.favorites_asked - split.favorites
+    if short and not split.favorites:
+        out.append(f"No favorites with quota; the ordinary draw fills the {short}.")
+    elif short:
         noun = "favorite has" if split.favorites == 1 else "favorites have"
-        out.append(("WARN", f"Only {split.favorites} {noun} quota left; the ordinary draw "
-                            f"fills the other {split.favorites_asked - split.favorites}."))
-    room = split.batch - split.favorites
-    short = min(split.multiplied_asked, room) - split.multiplied
-    if short:
-        noun = "has" if split.multiplied == 1 else "have"
-        besides = (" besides the favorites"
-                   if split.multiplied < split.multiplied_ready else "")
-        out.append(("WARN", f"Only {split.multiplied} with a Multiplier{besides} {noun} quota "
-                            f"left; the ordinary draw fills the other {short}."))
-    elif split.multiplied < split.multiplied_asked:
-        out.append(("WARN", f"With a Multiplier gets {split.multiplied} of the "
-                            f"{split.multiplied_asked} asked for: favorites are filled first."))
+        out.append(f"Only {split.favorites} {noun} quota left; the ordinary draw fills "
+                   f"the other {short}.")
+    drawn = split.multiplied
+    short = min(split.multiplied_asked, split.batch - split.favorites) - drawn
+    if not short:
+        if drawn < split.multiplied_asked:
+            out.append(f"With a Multiplier gets {drawn} of the {split.multiplied_asked} "
+                       f"asked for: favorites are filled first.")
+    elif not split.multiplied_ready:
+        out.append(f"No wallpapers with a Multiplier have quota left; the ordinary draw "
+                   f"fills the {short}.")
+    elif not drawn:
+        out.append(f"Every wallpaper with a Multiplier and quota is already drawn as a "
+                   f"favorite; the ordinary draw fills the {short}.")
+    else:
+        noun = "has" if drawn == 1 else "have"
+        besides = " besides the favorites" if drawn < split.multiplied_ready else ""
+        out.append(f"Only {drawn} with a Multiplier{besides} {noun} quota left; the "
+                   f"ordinary draw fills the other {short}.")
     return out
 
 
@@ -793,9 +808,9 @@ class Rotator:
                 f"Favorites could not be read, so none are reserved: {marks.problem}",
                 level="WARN"))
         split = _split_pools(self.config, weights, marked, multiplied, marks)
-        for level, message in _share_lines(split):
-            progress(ProgressEvent("select", message, level=level))
-        pick = _draw(weights, marked, multiplied, split)
+        pick, split = _draw(weights, marked, multiplied, split)
+        for message in _share_lines(split):     # a shortage is news, not a problem
+            progress(ProgressEvent("select", message))
         total = len(pick)
         progress(ProgressEvent("select", f"Selected {total} folders.", 0, total))
         progress(ProgressEvent("move", f"Moving {total} folders into myprojects...",

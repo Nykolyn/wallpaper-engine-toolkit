@@ -131,9 +131,10 @@ Since 3.4.1.
 **`run_meta.json`**, beside `history.json`: an entry per run, by its id —
 when it started and finished, how it ended (`clean`, `problems`, `stopped`,
 `failed`), the batch it was asked for, how many favorites it moved in
-(`favorites`) and how many others with a Multiplier above 1 (`multiplied`), which folders failed in which step, what
-happened to Wallpaper Engine's playlist, when each step ended, its log file, and
-any retry. The history itself keeps the shape every older build reads; see
+(`favorites`) and how many others with a Multiplier above 1 (`multiplied`),
+which folders failed in which step, what happened to Wallpaper Engine's
+playlist, when each step ended, its log file, and any retry. The history itself
+keeps the shape every older build reads; see
 [the Rotator](rotator.md#what-a-run-leaves-behind). Written whole, like the
 history; one that does not read is renamed `run_meta.unreadable-<time>.json`
 and a new one begun.
