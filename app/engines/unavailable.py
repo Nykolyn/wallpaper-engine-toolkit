@@ -11,13 +11,12 @@ from .file_copy import copy_to_reserve, destination_info, manifest, reserve_chec
 from .library import find_workshop_content
 from .review import we_folders
 from .steam_api import SteamClient, SteamError
+from .steam_ugc import UNAVAILABLE
 from .wallpaper_delete import (_recycle, _unsubscribe_many, agreed, delete_wallpaper,
                                drop_subscriptions, workshop_id)
 from .wallpaper_meta import author_names, read_meta
 
 CHECK_AGE = 24 * 3600
-# Steam EResult: FileNotFound, AccessDenied, ItemDeleted. Other failures are inconclusive.
-UNAVAILABLE = (9, 15, 86)
 
 
 @dataclass

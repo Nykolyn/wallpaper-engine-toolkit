@@ -56,9 +56,43 @@ STATE_NEEDS_UPDATE = 8
 STATE_DOWNLOADING = 16
 STATE_DOWNLOAD_PENDING = 32
 
+# Steam EResult: FileNotFound, AccessDenied, ItemDeleted. Other failures are inconclusive.
+UNAVAILABLE = (9, 15, 86)
+
+# Favorites. Neighbouring versions are tried: the newer the SDK, the higher the number.
+UTILS_ACCESSORS = tuple(f"SteamAPI_SteamUtils_v{n:03d}" for n in (10, 9, 11))
+USER_ACCESSORS = tuple(f"SteamAPI_SteamUser_v{n:03d}" for n in (23, 22, 24))
+FAVORITED_LIST = 5              # EUserUGCList
+PAGE_SIZE = 50
+QUERY_COMPLETED = 3401          # SteamUGCQueryCompleted_t
+FAVORITES_CHANGED = 3407        # UserFavoriteItemsListChanged_t
+_INVALID_QUERY = 2 ** 64 - 1
+
 
 class UgcError(RuntimeError):
     """Steam is not there, or would not do what was asked."""
+
+
+class FavoriteRefused(UgcError):
+    """Steam answered, and would not change the favorite."""
+
+    def __init__(self, item_id: str | int, result: int):
+        self.result = result
+        self.gone = result in UNAVAILABLE
+        super().__init__(f"Steam would not change the favorite of {item_id} (result {result})")
+
+
+class _QueryCompleted(ctypes.Structure):
+    _pack_ = 8
+    _fields_ = [("handle", ctypes.c_uint64), ("result", ctypes.c_int32),
+                ("returned", ctypes.c_uint32), ("total", ctypes.c_uint32),
+                ("cached", ctypes.c_bool), ("cursor", ctypes.c_char * 256)]
+
+
+class _FavoriteChanged(ctypes.Structure):
+    _pack_ = 8
+    _fields_ = [("id", ctypes.c_uint64), ("result", ctypes.c_int32),
+                ("was_add", ctypes.c_bool)]
 
 
 @dataclass
@@ -342,6 +376,86 @@ class SteamUgc:
                 on_progress(done, len(item_ids))
         return out
 
+    # -- favorites ---------------------------------------------------------
+    # Bound on use, not in _bind: an SDK without these must still subscribe.
+
+    def _export(self, name: str, restype, *argtypes):
+        function = getattr(self._lib, name, None)
+        if function is None:
+            raise UgcError(f"{self.path.name} has no {name}; "
+                           "Wallpaper Engine's SDK version has moved on")
+        function.restype, function.argtypes = restype, list(argtypes)
+        return function
+
+    def _interface(self, names: Sequence[str]) -> int:
+        name = next((n for n in names if hasattr(self._lib, n)), names[0])
+        pointer = self._export(name, ctypes.c_void_p)()
+        if not pointer:
+            raise UgcError(f"Steam refused {name}")
+        return pointer
+
+    def _call_result(self, call: int, struct: type, callback: int, wait: float):
+        """The answer to an asynchronous call, or UgcError after ``wait`` seconds."""
+        if not call:
+            raise UgcError("Steam would not take the request")
+        utils = self._interface(UTILS_ACCESSORS)
+        failed = ctypes.c_bool()
+        flag = ctypes.POINTER(ctypes.c_bool)
+        completed = self._export("SteamAPI_ISteamUtils_IsAPICallCompleted", ctypes.c_bool,
+                                 ctypes.c_void_p, ctypes.c_uint64, flag)
+        fetch = self._export("SteamAPI_ISteamUtils_GetAPICallResult", ctypes.c_bool,
+                             ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p,
+                             ctypes.c_int, ctypes.c_int, flag)
+        deadline = time.monotonic() + wait
+        while not completed(utils, call, ctypes.byref(failed)):
+            if time.monotonic() >= deadline:
+                raise UgcError("Steam did not answer in time")
+            self._lib.SteamAPI_RunCallbacks()
+            time.sleep(0.05)
+        answer = struct()
+        if not fetch(utils, call, ctypes.byref(answer), ctypes.sizeof(answer), callback,
+                     ctypes.byref(failed)) or failed.value:
+            raise UgcError("Steam could not complete the request")
+        return answer
+
+    def set_favorite(self, item_id: str | int, on: bool, wait: float = 10.0) -> None:
+        ugc = self._require()
+        verb = "AddItemToFavorites" if on else "RemoveItemFromFavorites"
+        write = self._export(f"SteamAPI_ISteamUGC_{verb}", ctypes.c_uint64,
+                             ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64)
+        answer = self._call_result(write(ugc, APP_ID, int(item_id)),
+                                   _FavoriteChanged, FAVORITES_CHANGED, wait)
+        if answer.result != 1:
+            raise FavoriteRefused(item_id, answer.result)
+
+    def favorites_page(self, page: int) -> tuple[list[str], int]:
+        """The ids on one page (from 1) of the account's favorites, and how many there are."""
+        ugc = self._require()
+        void, u32, u64 = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64
+        user = self._interface(USER_ACCESSORS)
+        steam_id = self._export("SteamAPI_ISteamUser_GetSteamID", u64, void)(user)
+        create = self._export("SteamAPI_ISteamUGC_CreateQueryUserUGCRequest", u64,
+                              void, u32, ctypes.c_int, ctypes.c_int, ctypes.c_int, u32, u32, u32)
+        handle = create(ugc, steam_id & 0xFFFFFFFF, FAVORITED_LIST, 0, 0, APP_ID, APP_ID, page)
+        if handle == _INVALID_QUERY:
+            raise UgcError("Steam would not list the favorites")
+        release = self._export("SteamAPI_ISteamUGC_ReleaseQueryUGCRequest", ctypes.c_bool, void, u64)
+        try:
+            self._export("SteamAPI_ISteamUGC_SetReturnOnlyIDs", ctypes.c_bool,
+                         void, u64, ctypes.c_bool)(ugc, handle, True)
+            send = self._export("SteamAPI_ISteamUGC_SendQueryUGCRequest", u64, void, u64)
+            answer = self._call_result(send(ugc, handle), _QueryCompleted, QUERY_COMPLETED, 30.0)
+            if answer.result != 1:
+                raise UgcError(f"Steam would not list the favorites (result {answer.result})")
+            read = self._export("SteamAPI_ISteamUGC_GetQueryUGCResult", ctypes.c_bool,
+                                void, u64, u32, void)
+            details = ctypes.create_string_buffer(16 * 1024)
+            ids = [str(int.from_bytes(details.raw[:8], "little"))
+                   for index in range(answer.returned) if read(ugc, handle, index, details)]
+            return ids, answer.total
+        finally:
+            release(ugc, handle)
+
     def _settle(self, item_id: str | int, wait: float, want: bool) -> ItemState:
         deadline = time.monotonic() + max(0.0, wait)
         state = self.state(item_id)
@@ -350,3 +464,36 @@ class SteamUgc:
             time.sleep(0.1)
             state = self.state(item_id)
         return state
+
+
+def read_favorites(*, connect: Callable[[], SteamUgc] = lambda: SteamUgc(), group: int = 10,
+                   between: Callable[[], None] = lambda: None,
+                   cancelled: Callable[[], bool] = lambda: False) -> set[str]:
+    """Every favorite's id, or UgcError: a partial list is never returned.
+
+    Steam is let go of after each ``group`` pages, so a click or a subscription
+    does not wait for the whole read; ``between`` runs while it is closed.
+    """
+    for _attempt in range(2):   # the list may change under a read; once more
+        found: set[str] = set()
+        total, page, done = 0, 1, False
+        while not done:
+            if cancelled():
+                raise InterruptedError("Steam operation stopped.")
+            with connect() as ugc:
+                for _ in range(group):
+                    if cancelled():
+                        raise InterruptedError("Steam operation stopped.")
+                    ids, count = ugc.favorites_page(page)
+                    found.update(ids)
+                    # The largest total seen: a removal mid-read shifts an item past us.
+                    total = max(total, count)
+                    done = not ids or page * PAGE_SIZE >= count
+                    page += 1
+                    if done:
+                        break
+            if not done:
+                between()
+        if len(found) >= total:
+            return found
+    raise UgcError(f"Steam's favorites read short: {len(found)} of {total}")
