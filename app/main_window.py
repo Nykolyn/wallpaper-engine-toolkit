@@ -380,6 +380,9 @@ class MainWindow(QMainWindow):
             widget = self.pages.get("widget")
             if widget is not None:
                 QTimer.singleShot(0, widget.startup)
+            favorites = getattr(self, "favorites", None)        # build_pages makes it
+            if favorites is not None:
+                QTimer.singleShot(theme.FAVORITES_READ_DELAY, favorites, favorites.refresh)
         waiting, self._waiting = self._waiting, []
         for verb, argument in waiting:
             self.handle_command(verb, argument)

@@ -30,8 +30,9 @@ small files in the data folder — the history, its side file, a run's log —
 are read where the old tab read them, on the window's thread, and never in
 the constructor.
 
-The reserve's and Current's rows have a Multiplier select and read-only
-Remaining quota. A click on another cell opens the folder in Explorer.
+The reserve's and Current's rows have a favorite's heart, a Multiplier select
+and read-only Remaining quota. A click elsewhere opens the folder in Explorer.
+**Favorites** beside the filter leaves the favorites (`pages/favorites_ui`).
 **Delete** sends it to the Recycle Bin after asking, a Workshop item
 unsubscribed first, refused while a run is under way (`pages/folder_actions`).
 
@@ -90,6 +91,7 @@ from ..ui.kit import (
 )
 from ..ui.kit.base import Elided, set_tone
 from .base import Page, SideScroll
+from .favorites_ui import FavoriteMarks, FavoritesModel, FixtureFavorites
 from .folder_actions import (
     DELETE, delete_dialog, delete_tip, deleted_words, open_in_explorer,
 )
@@ -105,7 +107,7 @@ FACTS_DELAY_MS = 300                # a burst of edits reads the folders once
 REPAINT_MS = 250                    # sizes and titles arriving, shown together
 SIZES_DELAY_MS = 200                # the rows on screen once scrolling settles
 RENDER_MS = 80                      # a run's events, drawn together
-PATH_SHOWN = 44                     # characters of a path in a table's summary
+PATH_SHOWN = 26                     # characters of a path in a table's summary
 
 REFRESH_TIP = ("Wallpaper Engine is closed for the move and started again afterwards — a "
                "few seconds without wallpapers. The playlist is the one made of what is in "
@@ -913,7 +915,8 @@ def library_columns(wide_chips: bool = False) -> tuple[Column, ...]:
     if wide_chips:
         chip = max(chip, chip_size("Unidentified").width())
     return (
-        Column("Folder", None, thumb="row", font="type.folder", tone="text.body", min_width=200),
+        Column("Folder", None, thumb="row", font="type.folder", tone="text.body",
+               min_width=theme.WALLPAPER_NAME_MIN, mark=True),
         Column("Author", widths["author"], font="type.label", tone="text.mid"),
         Column("Type", widths["type"], font="type.monoXs", tone="text.lo"),
         Column("Size", widths["size"], "right", mono=True, tone="text.mid"),
@@ -930,7 +933,7 @@ def library_columns(wide_chips: bool = False) -> tuple[Column, ...]:
 LIBRARY_MULTIPLIER, LIBRARY_REMAINING, LIBRARY_ACTIONS = 8, 9, 10
 
 
-class LibraryModel(TableModel):
+class LibraryModel(FavoritesModel):
     """The folders of one root, by name: rows as soon as the names are known,
     titles, types, authors and sizes filling in as the library index hands
     them over. Nothing here reads the disk; a row is its folder's name, and
@@ -1004,8 +1007,9 @@ class LibraryModel(TableModel):
         if column == 0:
             if is_protected(name):
                 # the lock says what the prefix said
-                return Cell(name[len(PROTECTED_PREFIX):].strip() or name, "text.lo", icon="lock")
-            return name
+                return self.mark_cell(name, name[len(PROTECTED_PREFIX):].strip() or name, "text.lo",
+                                      icon="lock")
+            return self.mark_cell(name, name)
         info = self.infos.get(name)
         if column == 1:
             if info is None:
@@ -1022,7 +1026,7 @@ class LibraryModel(TableModel):
         if column == LIBRARY_ACTIONS:
             folder = self.folder_of(name)
             delete = (CellButton(DELETE, "trash", "Deleting it…", enabled=False)
-                      if name in self.deleting else CellButton(DELETE, "trash", delete_tip(folder)))
+                      if self.is_deleting(name) else CellButton(DELETE, "trash", delete_tip(folder)))
             return ButtonsCell((delete,))
         if column == 6:
             return TagsCell(info.tags) if info is not None and info.tags else fmt.DASH
@@ -1063,11 +1067,19 @@ class LibraryModel(TableModel):
     def folder_of(self, name: str) -> str:
         return os.path.join(self.root, name) if self.root else ""
 
+    def folders(self) -> list[str]:
+        # `folder_of` for all: joined one by one, 38 000 take 18 ms
+        start = self.folder_of("")
+        return [start + name for name in self.items()] if start else [""] * len(self.items())
+
     def title_of(self, name: str) -> str:
         """What a toast or a question calls the folder: its title, or its name."""
         info = self.infos.get(name)
         return (info.title if info is not None and info.title
                 else name[len(PROTECTED_PREFIX):].strip() if is_protected(name) else name)
+
+    def is_deleting(self, name: str) -> bool:
+        return name in self.deleting
 
     def thumb_source(self, name: str) -> str | None:
         # The folder, always: the loader finds its preview on a worker. A key
@@ -1770,7 +1782,7 @@ class RotatorPage(Page):
 
     def __init__(self, config: Config, services=None, parent: QWidget | None = None, *,
                  now: Callable[[], datetime] | None = None, index: LibraryIndex | None = None,
-                 multipliers=None):
+                 multipliers=None, favorites=None):
         super().__init__(parent)
         self.config = config
         self._services = services
@@ -1810,6 +1822,7 @@ class RotatorPage(Page):
         self._offload = _Offload(self)
         self.multiplier_edits = MultiplierEdits(multipliers, self._offload, self._say, self)
         self.multiplier_edits.changed.connect(self.multiplier_changed.emit)
+        self.favorites = FavoriteMarks(favorites, self._say, self)
         self._opened_last: tuple[str, float] = ("", 0.0)
         self._open_failed = _Said(self)
         self._open_failed.said.connect(self._could_not_open)
@@ -1823,7 +1836,9 @@ class RotatorPage(Page):
         self._repaint_timer = self._timer(REPAINT_MS, self._repaint_library)
         self._sizes_timer = self._timer(SIZES_DELAY_MS, self._request_sizes)
         self._render_timer = self._timer(RENDER_MS, self._render_running)
-        self._filter_timer = self._timer(FACTS_DELAY_MS // 2, self._apply_filter)
+        self._filter_timer = self._timer(FACTS_DELAY_MS // 2, self._refilter)
+        self.favorites.settled.connect(self._favorites_settled)
+        self.favorites.button.toggled.connect(self._refilter)
 
         if services is not None:
             services.jobs.changed.connect(self._jobs_changed)
@@ -1905,6 +1920,7 @@ class RotatorPage(Page):
         self.reload.clicked.connect(self.refresh)
         bar.add(self.views)
         bar.add(self.filter)
+        bar.add(self.favorites.button)
         bar.add_stretch()
         bar.add(self.reload)
         column.addWidget(bar)
@@ -1934,6 +1950,7 @@ class RotatorPage(Page):
                 table.activated.connect(lambda index, v=view: self._folder_clicked(v, index))
                 table.action_clicked.connect(
                     lambda row, _c, key, v=view: self._folder_action(v, row, key))
+                self.favorites.attach(self.models[view], table)
             self.tables[view] = table
             self.table_stack.addWidget(table)
         column.addWidget(self.table_stack, 1)
@@ -2002,8 +2019,8 @@ class RotatorPage(Page):
             model.quota = usage
             model.quota_ready = self.multiplier_edits.ready
             model.multiplier_pending = self.multiplier_edits.pending
-            if model.sort_column() in (LIBRARY_MULTIPLIER, LIBRARY_REMAINING):
-                self.tables[view].sort_by(model.sort_column(), model.sort_order())
+            if model.sorted_within() in (LIBRARY_MULTIPLIER, LIBRARY_REMAINING):
+                self.tables[view].resort()
             else:
                 self.tables[view].viewport().update()
         self._render_table_bars()
@@ -2024,6 +2041,7 @@ class RotatorPage(Page):
         if self._fixture is not None:
             return
         self._ensure_loaded()
+        self.favorites.shown()
         if self.state != "running":
             self._start_library()
             self._read_facts()
@@ -2213,10 +2231,23 @@ class RotatorPage(Page):
     def _apply_filter(self) -> None:
         text = self.filter.text().strip().casefold()
         model = self.models[self.view]
-        if text:
-            model.set_filter(lambda item, m=model: m.matches(item, text))
-        elif model._filter is not None:
-            model.set_filter(None)
+        keep = (lambda item, m=model: m.matches(item, text)) if text else None
+        if self.view != "history":
+            keep = model.among_favorites(keep)
+        if keep is not None or model._filter is not None:
+            model.set_filter(keep)
+        self._render_table_bars()
+
+    def _refilter(self, *_args) -> None:
+        """The filter's words, or Favorites, were changed by the user."""
+        self.favorites.show_only(self.favorites.button.isChecked())
+        for view in ("reserve", "current"):
+            self.models[view].release()
+        self._apply_filter()
+
+    def _favorites_settled(self) -> None:
+        if self.view != "history" and self.models[self.view].filter_outdated():
+            self.tables[self.view].resort()
         self._render_table_bars()
 
     def show_view(self, view: str) -> None:
@@ -2246,6 +2277,7 @@ class RotatorPage(Page):
         self.check_button.setVisible(library)
         self.open_button.setVisible(library)
         self.export_button.setVisible(not library)
+        self.favorites.button.setVisible(library)
         self.check_button.setEnabled(not self._busy())
         if not library:
             rows = model.items()
@@ -2264,6 +2296,10 @@ class RotatorPage(Page):
             today = moved_on(self.history.runs, self._now().date()) if self.history else 0
             if today:
                 items.append(f"{fmt.count(today)} swapped today")
+        favorites = self.favorites.show_count(model)
+        if total:
+            items.append(fmt.counted(favorites, "favorite") if favorites is not None
+                         else "favorites not known")
         size, unmeasured = model.total_size()
         if total and not unmeasured:
             items.append(fmt.size(size))
@@ -3271,6 +3307,9 @@ class RotatorPage(Page):
             if state == "will-reset":
                 model.quota.counts = {name: model.quota.multiplier(name) for name in fixture.names[view]}
             model.set_names(fixture.names[view])
+        self.favorites.use(FixtureFavorites(
+            model.folder_of(name) for model in (self.models["reserve"], self.models["current"])
+            for name in model.names()[::data["favorites_every"]]))
         self._fit_chips()
         self._set_history_rows()
         self.facts = fixture.facts

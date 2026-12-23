@@ -49,6 +49,7 @@ def build_pages(window) -> list[Page]:
     from .reserve import ReservePage
     from .restore import RestorePage
     from .creator import CreatorPage
+    from .favorites_ui import FavoritesWatch
     from .overview import OverviewPage
     from .review import ReviewPage
     from .rotator import RotatorPage
@@ -67,9 +68,11 @@ def build_pages(window) -> list[Page]:
     window.favorites = FavoritesService(window)
     QCoreApplication.instance().aboutToQuit.connect(window.favorites.stop)
     cleaner = CleanerPage(settings, services, config)
-    rotator_page = RotatorPage(config, services, multipliers=multipliers)
+    rotator_page = RotatorPage(config, services, multipliers=multipliers, favorites=window.favorites)
     creator_page = CreatorPage(settings, services, config, on_rebuild=rotator_page.rebuild_playlist)
-    tracker_page = TrackerPage(feed, services, settings=settings, config=config, multipliers=multipliers)
+    tracker_page = TrackerPage(feed, services, settings=settings, config=config, multipliers=multipliers,
+                               favorites=window.favorites)
+    window.favorites_watch = FavoritesWatch(window, window.favorites, (rotator_page, tracker_page))
     review_page = ReviewPage(settings, services)
     settings_page = SettingsPage(settings, config, feed=feed, services=services,
                                  on_review_settings=review_page.edit_settings,

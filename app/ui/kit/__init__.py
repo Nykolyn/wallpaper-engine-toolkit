@@ -16,8 +16,8 @@ preview (`tools/kit_preview.py`).
 from . import format
 from .base import Elided, Glyph, LiveDot, declare as declare_surface, label
 from .buttons import (
-    AccentButton, DangerButton, GhostButton, IconButton, LinkButton, SecondaryButton,
-    button_pixmap, button_size, icon_button_pixmap,
+    AccentButton, DangerButton, FavoritesButton, GhostButton, IconButton, LinkButton,
+    SecondaryButton, button_pixmap, button_size, icon_button_pixmap,
 )
 from .cards import MonitorCard, MonitorView, StatCard, ToolTile
 from .chips import Chip, chip_pixmap, chip_size
@@ -55,6 +55,7 @@ __all__ = [
     "ICON_NAMES", "icon", "pixmap", "svg",
     "Glyph", "Elided", "LiveDot", "declare_surface", "label", "format",
     "AccentButton", "SecondaryButton", "DangerButton", "GhostButton", "IconButton", "LinkButton",
+    "FavoritesButton",
     "button_pixmap", "button_size", "icon_button_pixmap",
     "TextInput", "SpinBox", "Dropdown", "DropdownPopup",
     "Checkbox", "Toggle", "SegmentedControl", "Pagination", "page_numbers",

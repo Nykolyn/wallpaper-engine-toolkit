@@ -976,6 +976,7 @@ RESIZE_BORDER = 6             # how close to the edge the pointer resizes the wi
 LOADING_MARK = 48
 LOADING_SETTLE = 16
 LOADING_FALLBACK = 1500
+FAVORITES_READ_DELAY = 4000     # ms from the pages to the look whether Steam's favorites are a day old
 
 SIDEBAR_PAD = (12, 10)        # vertical, horizontal
 SIDEBAR_ITEMS = 246           # the items' width
@@ -1044,6 +1045,7 @@ TRACKER_COLUMNS = {"number": 32, "type": 48, "size": 60, "shown": 64, "state": 6
 
 CREATOR_SIDE = 330
 WALLPAPER_TAGS_WIDTH = 110
+WALLPAPER_NAME_MIN = 227      # the name's column at its narrowest: a 72 px preview, the heart, 119 px of words
 WALLPAPER_AGE_WIDTH = 100
 CREATOR_COLUMNS = (18, None, 110, 86, 58, 70)
 CREATOR_RESULT_COLUMNS = (None, 110, 84)

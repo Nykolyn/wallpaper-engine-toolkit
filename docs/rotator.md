@@ -105,14 +105,16 @@ own pace). The table shows the history, the run just finished marked.
   a wallpaper already selected can still have quota left.
   `[protected]` folders are marked with a lock. The preview is a square
   250 × 250 or the [size Settings chooses](settings.md#appearance) (120 or 72 in a window too narrow for it), and a GIF one plays
-  while its row is on screen. Rows appear as soon as the
+  while its row is on screen. The heart beside the name is the folder's
+  [favorite](#favorites). Rows appear as soon as the
   folders are listed; titles, authors and sizes fill in as they are read, the
   visible rows first. Clicking a row opens that folder in Explorer. Each row
   ends with **Delete**, which sends
   it to the Recycle Bin after asking (or it is [deleted permanently](settings.md#deleting) if Settings says so) — a Workshop item unsubscribed first, as
   on the [Tracker](tracker.md#a-rows-actions) — and is refused while a run
-  is under way. The summary above counts the folders, the unused ones from
-  history, and the size once every folder has been measured. **Check folders**
+  is under way. The summary above counts the folders, those with quota left (in
+  Current, those swapped in today), the favorites, and the size once every folder
+  has been measured. **Check folders**
   runs [the reserve check](#the-reserve-check) on its own; **Open folder**
   opens it in Explorer.
 - **History**: a row per run — when it started, how long it took, what it
@@ -139,6 +141,27 @@ titles, types, previews and sizes come from a cache,
 `data/library_meta.json`, which a thread keeps up to date — only folders new or
 changed since are read again, and sizes are measured, visible rows first, while
 the page is open. Leaving the page stops it; the next visit carries on.
+
+### Favorites
+
+A full heart, a lit name and an edge round the preview mark a favorite; a hollow
+heart, any other folder. A click on the heart changes it, as **Ctrl+D** does for
+the current row, and never opens the folder. The folders here are local copies,
+so their favorites are the Toolkit's own (`data/favorites.sqlite`), apart from
+the ones in Steam: Steam is not asked and need not be running. The
+[Tracker](tracker.md#favorites) shows the same hearts.
+
+- **Favorites** beside the filter leaves the favorites of the view, together with
+  the filter's words, and says how many there are. It is off again when the
+  window is next opened.
+- The small heart in the **Folder** title sorts by them: favorites first, then
+  last; within each, the rows keep the order they had.
+- A click never moves a row. A heart removed while only favorites show leaves
+  its row where it is until the filter or the sort is used again.
+- Dotted hearts and *favorites not known* mean that the file could not be read;
+  a message says why. It is never replaced with an empty one.
+
+They get [a share of each batch](#shares-of-a-batch).
 
 ## How a run goes
 
@@ -456,7 +479,7 @@ share the ordinary draw fills the gap; when the two ask for more than the batch,
 favorites are filled first. The run's log says the split (*20 favorites · 20 with
 a Multiplier · 160 drawn from the rest*) and any shortage.
 
-Favorites here are the local marks in `data/favorites.sqlite`; a rotation never
+Favorites here are the local [marks](#favorites) in `data/favorites.sqlite`; a rotation never
 asks Steam. If that file cannot be read the run goes ahead with no favorites
 reserved, and the log warns. A [retry](#how-a-run-goes) only moves the folders
 that failed; no share applies to it.

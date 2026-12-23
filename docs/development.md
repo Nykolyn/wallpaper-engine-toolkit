@@ -24,6 +24,7 @@ app/
 │   ├── overview.py       the loop at a glance
 │   ├── rotator.py        the next run, a run under way, how it ended; reserve, current, history
 │   ├── tracker.py        each monitor's playlist, counted down; its table
+│   ├── favorites_ui.py   the hearts, their filter and their messages, on the pages with tables
 │   ├── review.py         scan, go through the authors, finish; review_settings.py its
 │   │                       two dialogs, review_fixtures.py its made-up states
 │   ├── settings.py       what is set once
@@ -210,7 +211,19 @@ file functions to raise there):
   under `…/431960/<id>` unsubscribed first through `SteamUgc`, and nothing
   deleted if Steam will not. A deleted row is remembered by folder
   (`_deleted`) until `tracker.json` lists it as missing.
-  Paths only, compared with `os.path.normcase`. The rename is
+  Paths only, compared with `os.path.normcase`.
+- **Favorites** are `pages/favorites_ui.py`, for this page and the Rotator's
+  alike. `FavoritesModel` (under `PlaylistModel` and `LibraryModel`) makes the
+  name's `MarkCell` (`mark_cell`), filters (`favorites_only`, `among_favorites`)
+  and sorts by the service's marks, answered from memory; a row clicked goes on
+  being filtered and sorted by the mark it had (`hold`) until the user filters
+  or sorts again (`release`), so a click never moves it. `FavoriteMarks` is a
+  page's side of the service: `attach(model, view)`, the button and its count,
+  `settled` once a burst of changes is over. `FavoritesWatch`, one per window,
+  polls every two seconds while either page is on screen and says a refusal, a
+  failed read and an unreadable file. Fixtures take `FixtureFavorites`. The first
+  `refresh()` is the window's, `theme.FAVORITES_READ_DELAY` after its pages.
+- The rename of Mark [protected] is
   `protect_folder(folder)` on a thread of the page's own `_Offload` (the
   Rotator page's pattern), after `protect_dialog`; it raises `ProtectError`
   with the words for the danger toast. A renamed row gets `stale=True` and its
@@ -628,12 +641,12 @@ release job to download them. Published release assets are retained separately.
 | `test_row_tiles.py` | rows as tiles: copied while nothing changes, drawn again on a changed cell, hover, selection or a table switched off, never for a spinning row, and pixel for pixel the row drawn directly; a list's rows in one pass through `list_item` or its roles; a panel's glass once per size and tone; a caster's shadow skipped only inside its box clear of the corners |
 | `test_steam_paths.py` | Steam's folders found on a thread of their own: nothing known and nothing waited for before, the answer and `when_found` after; the Rotator's first-run settings saved only once it is in, an empty, chosen or missing destination each kept or filled as it should be; no Steam at all |
 | `test_folder_actions.py` | Delete: the Recycle Bin, or erased when set to permanently (read-only files too), a Workshop item unsubscribed first and nothing deleted when Steam will not; the question and the toasts; the Tracker's and the Rotator's rows (Delete on a worker, refused while a rotation runs, a click opening the folder once); `#` undoing a sort; square thumbs filled; a GIF preview playing on screen only; the window opening on its LoadingCover with no other window shown |
-| `test_startup.py` | a plain start of the window and of the tray with `gui_guard` on before `app.settings` is imported and Steam made up on a guarded folder that answers late: no GUI-thread call on its disk, the fields empty meanwhile, then filled in (a chosen one left alone), the Rotator's defaults saved then, the Tracker's config.json found |
+| `test_startup.py` | a plain start of the window and of the tray with `gui_guard` on before `app.settings` is imported and Steam made up on a guarded folder that answers late: no GUI-thread call on its disk, the fields empty meanwhile, then filled in (a chosen one left alone), the Rotator's defaults saved then, the Tracker's config.json found; Steam's favorites asked for once, a moment later |
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
 | `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, and stopping in the middle |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
-| `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture |
+| `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |
 | `test_rotator_engine.py` | the steps and their order in a run, with and without the playlist, stopped after the return (folders and Wallpaper Engine's files read back) and after the move; retrying failures by step, one that still fails, one put right by hand, one from before the side file; the side file's round trip and tolerance; estimates; Rebuild playlist now; every history read back by 2.1.1's loader; a history, config or side file that does not read never saved over; library index v2 incremental, resumed, carried across, tolerant, measured, named, on its worker |
 | `test_rotator_history.py` | the history's snapshots, and a missing or unreadable one put back, and the Rotator page saying so |
 | `test_autostart.py` | the command line, the task XML, and the rename migration |
@@ -654,7 +667,7 @@ release job to download them. Published release assets are retained separately.
 | `test_tray_icon.py` | the tray's icon: each state at each size, the fill from left to right by sampling pixels of the two frames, 100 % only with both filled, its steps on whole pixels, the badges and the design's colours; the icon's state from the tracker's reading; the menu's words, tooltip and the two balloons' copy with a number known and not; once per cycle; the menu's rows, what each opens, and a click on a balloon; the readers leaving a damaged file alone; the tray importing no window code |
 | `test_window_instance.py` | one window, raised from the tray, in a process of its own; the plain request and the command form on the socket |
 | `test_shell.py` | pages in the loop's order, the sidebar and Ctrl+number; `--tab` names; the window command parser; the rail below 1 200 px; the status line bound to the JobCenter (Show, problems until seen); the cross-fade, and none with motion off; the Settings page writing `config.json` and `suite.json`, read-only while the Rotator works; the window and the tray reading each other's `suite.json`; the title bar's hit testing; `ui_snapshot` at a size and scale |
-| `test_tracker_page.py` | the tracker's Progress as a monitor card in every state (paused, Wallpaper Engine stopped, restarted, finished); the countdown's words (`≈`, paused, any moment); the pace and the finish sentence; the notes the count rests on; the playlist's groups, order, `~` times, filter and authors; titles and authors read from project.json, the Steam cache and the authors database (never written); the countdown as a reader of the tray's file; every fixture; no file read on the GUI thread; which rows offer Mark [protected], the question's words, the rename on a worker against folders made here, a failed rename (name taken, gone, in use, denied) changing nothing, the row after it |
+| `test_tracker_page.py` | the tracker's Progress as a monitor card in every state (paused, Wallpaper Engine stopped, restarted, finished); the countdown's words (`≈`, paused, any moment); the pace and the finish sentence; the notes the count rests on; the playlist's groups, order, `~` times, filter and authors; titles and authors read from project.json, the Steam cache and the authors database (never written); the countdown as a reader of the tray's file; every fixture; no file read on the GUI thread; which rows offer Mark [protected], the question's words, the rename on a worker against folders made here, a failed rename (name taken, gone, in use, denied) changing nothing, the row after it; hearts in the table and the grid, both pages of one window sharing them, a refusal said once with Try again, when Steam's list is asked for |
 | `test_services.py` | which running job leads; rate and time left only once measured; the journal's append, tail and rotation past a damaged line and an unknown field; log files by tool, day and run, their tail and the 30-day sweep; the snapshot read on a worker, never the GUI thread, keeping its age and its last value; each page's work reaching all three |
 | `test_external.py` | a child cannot load a DLL from the bundle, through the DLL directory or PATH; a quoted URL survives cmd.exe; nothing in `app/` starts a program another way |
 
@@ -896,7 +909,7 @@ named as in the design, and each has all of the design's states.
 
 | Module | Classes |
 |---|---|
-| `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
+| `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default), `FavoritesButton` (a toggle over a table: favorites only, `set_note` their number). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
 | `inputs.py` | `TextInput` (`search=True`, `set_error(message)`), `SpinBox` (mono, `1 000` with a no-break space), `Dropdown` (`add_item(text, data, count=)`, `add_section`, `add_separator`, `prefix="SORT"`) and its list, `DropdownPopup` |
 | `selection.py` | `Checkbox`, `Toggle` (`knob_position`), `SegmentedControl` (two to four segments, `changed`), `Pagination` (`page_changed`), `page_numbers(pages, current)` |
 | `chips.py` | `Chip(variant, text=None)` in exactly fourteen variants; `chip_pixmap` and `chip_size` for delegates |
@@ -958,7 +971,8 @@ lock on a `[protected]` folder; the warning before a file the Creator left
 out). `Table.refresh_columns()` lays the header out again
 when a model's column widths change. `set_rows(items, groups=[Group(...)],
 group_of=fn)` puts header rows over runs of items ("ALREADY SHOWN THIS CYCLE ·
-4 of 201"); sorting stays inside each group, a filter is `set_filter(fn)`, and
+4 of 201"); sorting stays inside each group, a filter is `set_filter(fn)`, `Table.resort()`
+does both again for values that changed, and
 the zebra restarts under each header. The model holds a list of ints, not a
 row object per item: 33 000 rows build in about 4 ms and sort in under 30.
 

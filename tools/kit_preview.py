@@ -700,14 +700,21 @@ _BUTTON_ORDER = (None, "hover", "pressed", "disabled", "focus")
 
 
 def buttons_section() -> Section:
-    from app.ui.kit import (AccentButton, DangerButton, GhostButton, IconButton,
-                            SecondaryButton)
+    from app.ui.kit import (AccentButton, DangerButton, FavoritesButton, GhostButton,
+                            IconButton, SecondaryButton)
 
     section = Section(7, "Buttons",
                       "Every interactive widget has these five states. Hover is the "
                       "pointer only; the focus ring shows on keyboard focus only. The "
                       "fill eases over motion.base; the box never moves.")
     table = StateTable(section, BUTTON_STATES)
+
+    def favorites(on: bool) -> FavoritesButton:
+        button = FavoritesButton()
+        button.set_note("4\u00a0997")
+        button.setChecked(on)
+        return button
+
     rows = (
         ("AccentButton", "one per screen", lambda: AccentButton("Start run")),
         ("SecondaryButton", "default weight", lambda: SecondaryButton("Playlist settings")),
@@ -716,6 +723,8 @@ def buttons_section() -> Section:
         ("GhostButton outlined", "page header", lambda: GhostButton("Skip for now", outlined=True)),
         ("IconButton", "30×30 · 16px glyph", lambda: IconButton("refresh", "Refresh")),
         ("IconButton sm", "22×22 · 13px glyph", lambda: IconButton("chevR", "Next page", size="sm")),
+        ("FavoritesButton", "favorites only", lambda: favorites(False)),
+        ("FavoritesButton on", "heart full", lambda: favorites(True)),
     )
     for name, note, make in rows:
         table.add(name, note, *(in_state(make(), state) for state in _BUTTON_ORDER))

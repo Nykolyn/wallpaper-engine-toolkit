@@ -33,11 +33,13 @@ os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 # The labels carry ≈, ·, — and →, which a Windows console's code page (cp1252
 # on CI) cannot always print; a check must not fail for the way its name is shown.
 sys.stdout.reconfigure(errors="replace")
 
 from PySide6.QtCore import Qt                                             # noqa: E402
+from PySide6.QtTest import QTest                                          # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget          # noqa: E402
 
 app = QApplication(sys.argv)
@@ -64,7 +66,8 @@ from app.pages.rotator import (                                           # noqa
 )
 from app.services import snapshot as snapshot_module                      # noqa: E402
 from app.services.snapshot import LAST_RUN, PlaylistProgress, Reading, RunSummary  # noqa: E402
-from app.ui.kit import NavState, format as fmt                            # noqa: E402
+from app.ui.kit import NavState, format as fmt                  # noqa: E402
+from fake_favorites import FakeFavorites                                  # noqa: E402
 
 theme.apply(app)
 animations.ENABLED = True
@@ -815,6 +818,157 @@ check("an Unidentified folder widens the chip column to fit its chip",
       model.fit_chips() and model.columns[5].width > page_module.chip_size("New").width())
 host2.close()
 
+# ==== favorites ================================================================================
+
+print("-- favorites --")
+from app.pages.favorites_ui import SETTLE_MS                               # noqa: E402
+
+SETTLED = SETTLE_MS + 150         # ms by which the counts and the filter have followed a change
+FAV_ROOT = str(Path("X:/reserve"))
+fav_names = ["alder", "birch", "cedar", "dune", "elm", "fern", "[protected] gorse"]
+
+
+def in_reserve(name: str) -> str:
+    return os.path.join(FAV_ROOT, name)
+
+
+service = FakeFavorites(on=[in_reserve(n) for n in ("birch", "elm", "gorse")])
+fav_page = RotatorPage(Config(source=FAV_ROOT, destination=str(Path("X:/myprojects")), duplicates=""),
+                       svc, favorites=service)
+fav_page._set_roots()
+fav_model, fav_table = fav_page.models["reserve"], fav_page.tables["reserve"]
+fav_model.set_names(fav_names)
+fav_page.models["current"].set_names(["alder", "elm"])
+fav_host = Host()
+fav_host.column.addWidget(fav_page)
+fav_host.move(400, 400)
+fav_host.show()
+fav_page._apply_filter()
+wait_for(lambda: False, 150)
+fav_opened: list = []
+real_open = page_module.open_in_explorer
+page_module.open_in_explorer = lambda folder, failed: fav_opened.append(folder)
+
+
+def fav_shown() -> list[str]:
+    return [fav_model.item_at(row) for row in range(fav_model.rowCount())]
+
+
+def fav_mark(name: str) -> str:
+    return fav_model.cell(name, 0).mark
+
+
+def fav_click(name: str) -> int:
+    """A click on a row's heart, with the mouse."""
+    row = fav_shown().index(name)
+    middle = fav_table.rowViewportPosition(row) + fav_table.rowHeight(row) / 2
+    QTest.mouseClick(fav_table.viewport(), Qt.LeftButton,
+                     pos=fav_table.mark_box(0, middle).center().toPoint())
+    return row
+
+
+check("each folder has its mark, a [protected] one beside its lock",
+      [fav_mark(n) for n in ("alder", "birch", "[protected] gorse")] == ["off", "on", "on"]
+      and fav_model.cell("[protected] gorse", 0).icon == "lock")
+check("without the service every mark is unknown, and none is called \"not a favorite\"",
+      LibraryModel().cell("alder", 0).mark == "unknown")
+check("the summary and the button count the shown view's favorites",
+      "3 favorites" in fav_page.summary.items() and fav_page.favorites.button.note() == "3")
+row = fav_click("alder")
+check("a click on the heart changes that folder's mark and does not open it",
+      service.calls == [("toggle", in_reserve("alder"))] and fav_opened == []
+      and fav_mark("alder") == "on")
+check("and plays on its row", (fav_table.mark_change(row) or ("",))[0] == "add")
+check("the counts follow", wait_for(lambda: "4 favorites" in fav_page.summary.items())
+      and fav_page.favorites.button.note() == "4")
+
+counted: list = []
+real_count = fav_model.count_favorites
+fav_model.count_favorites = lambda: counted.append(1) or real_count()
+for _ in range(30):
+    service.changed.emit()
+wait_for(lambda: False, SETTLED)
+check(f"a burst of changes counts them once ({len(counted)})", len(counted) == 1)
+del fav_model.count_favorites
+
+fav_page.favorites.button.click()
+check("Favorites leaves the favorites only", fav_model.favorites_only
+      and fav_shown() == ["[protected] gorse", "alder", "birch", "elm"])
+fav_page.filter.setText("l")
+check("together with the text", wait_for(lambda: fav_shown() == ["alder", "elm"]))
+fav_page.show_view("current")
+check("and in Current too, with Current's own count",
+      fav_page.models["current"].item_rows() == 2 and fav_page.favorites.button.note() == "2")
+fav_page.show_view("history")
+check("History has no such filter", not fav_page.favorites.button.isVisible())
+fav_page.show_view("reserve")
+fav_page.filter.setText("")
+wait_for(lambda: len(fav_shown()) == 4)
+fav_click("birch")
+wait_for(lambda: False, SETTLED)
+check("a heart removed while only favorites show leaves its row where it is",
+      fav_shown() == ["[protected] gorse", "alder", "birch", "elm"] and fav_mark("birch") == "off"
+      and "3 favorites" in fav_page.summary.items())
+service.elsewhere(in_reserve("fern"))
+check("a change made elsewhere is let in, and still does not take that row away",
+      wait_for(lambda: fav_shown() == ["[protected] gorse", "alder", "birch", "elm", "fern"]))
+fav_page.filter.setText("b")
+wait_for(lambda: False, SETTLED)
+fav_page.filter.setText("")
+check("it goes once the filter is used again",
+      wait_for(lambda: fav_shown() == ["[protected] gorse", "alder", "elm", "fern"]))
+fav_page.favorites.button.click()
+check("Favorites off again shows every folder", len(fav_shown()) == len(fav_names))
+
+fav_table.sort_by_mark()
+first = ["[protected] gorse", "alder", "elm", "fern"]
+check("sorted by the mark: favorites first, by name within",
+      fav_shown() == [*first, "birch", "cedar", "dune"])
+fav_click("elm")
+service.elsewhere(in_reserve("cedar"))
+wait_for(lambda: False, SETTLED)
+check("neither a click nor a change made elsewhere moves a row",
+      fav_shown() == [*first, "birch", "cedar", "dune"])
+fav_table.sort_by_mark()
+check("until the sort is used again",
+      fav_shown() == ["[protected] gorse", "alder", "cedar", "fern", "birch", "dune", "elm"])
+
+
+class Quota:
+    def __init__(self, **left):
+        self.left = left
+
+    def multiplier(self, name):
+        return self.left.get(name, 1)
+
+    remaining = multiplier
+
+
+fav_model.quota = Quota()
+fav_table.sort_by(page_module.LIBRARY_REMAINING, Qt.DescendingOrder)
+fav_table.sort_by_mark()
+fav_click("alder")
+fav_page._quota_updated(Quota(dune=9, fern=7))
+check("a new Remaining is put in order within the marks, and the row clicked keeps its place among them",
+      fav_shown()[0] == "fern" and fav_shown()[4] == "dune" and "alder" in fav_shown()[:4]
+      and fav_model.mark_order() == Qt.AscendingOrder)
+
+fav_model.deleting.add("fern")
+service.calls.clear()
+fav_click("fern")
+check("a folder being deleted keeps its mark and takes no click",
+      service.calls == [] and fav_mark("fern") == "on")
+fav_model.deleting.clear()
+service.problem = "favorites.sqlite could not be used: file is not a database"
+service.changed.emit()
+fav_click("elm")
+check("marks that cannot be read are unknown, take no click and are not counted",
+      fav_mark("elm") == "unknown" and service.calls == [] and fav_opened == []
+      and wait_for(lambda: "favorites not known" in fav_page.summary.items())
+      and fav_page.favorites.button.note() == "")
+page_module.open_in_explorer = real_open
+fav_host.close()
+
 # ==== the fixtures =============================================================================
 
 print("-- every fixture loads --")
@@ -827,6 +981,9 @@ said = {}
 for state in RotatorPage.FIXTURES:
     fixture_page.load_fixture(state)
     said[state] = fixture_page.texts()
+    if state == "idle":
+        shown_model = fixture_page.models["reserve"]
+        idle_marks = {shown_model.cell(shown_model.item_at(r), 0).mark for r in range(5)}
     dialog = getattr(fixture_page, "fixture_dialog", None)
     if dialog is not None:
         dialog.close()
@@ -834,6 +991,8 @@ for state in RotatorPage.FIXTURES:
 check("idle: the next run, its steps and the reserve",
       said["idle"]["state"] == "idle" and said["idle"]["next"]["run"] == "run 39"
       and said["idle"]["summary"][:2] == [f"33{NB}421 folders", f"8{NB}204 with quota"])
+check("the made-up reserve has favorites, some of them on the first screen, and says how many",
+      any(item.endswith("favorites") for item in said["idle"]["summary"]) and idle_marks == {"on", "off"})
 check("running: the run, its count and its time left",
       said["running"]["run"]["count"] == f"412 / 1{NB}000"
       and said["running"]["run"]["left"] == "≈6 min left"

@@ -489,6 +489,13 @@ check("the column's order stays within each mark",
       names(model) == [4, 1, 2, 3, 0] and model.sort_column() == -1)
 model.items()[3]["mark"] = "on"
 check("a changed mark moves no row", names(model) == [4, 1, 2, 3, 0])
+table.setCurrentIndex(model.index(model.row_of_item(1), 0))
+model.items()[1]["size"] = 99
+check("the column that orders each mark is still told", model.sorted_within() == 1)
+table.resort()
+check("asked to, the rows are put in order again by what they say now, the selection kept",
+      names(model) == [1, 4, 3, 2, 0] and model.mark_order() == Qt.AscendingOrder
+      and [i["name"] for i in table.selected_items()] == ["Harbour 1"])
 grouped = Rows(COLUMNS, rows("off", "on", "off", "on"),
                groups=[Group("a", "Shown"), Group("b", "Queue")],
                group_of=lambda r: "a" if r["name"] in ("Harbour 0", "Harbour 1") else "b")

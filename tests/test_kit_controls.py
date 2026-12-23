@@ -36,7 +36,7 @@ animations.ENABLED = True
 from app.ui import kit                                                 # noqa: E402
 from app.ui.kit import (                                               # noqa: E402
     AccentButton, Callout, CardTitle, Checkbox, Chip, DangerButton, Dropdown,
-    GhostButton, GlassPanel, IconButton, MetricStrip, Overline, Pagination,
+    FavoritesButton, GhostButton, GlassPanel, IconButton, MetricStrip, Overline, Pagination,
     SecondaryButton, SegmentedControl, SpinBox, TextInput, Toggle, chip_pixmap,
     chip_size, page_numbers,
 )
@@ -109,6 +109,13 @@ def dropdown() -> Dropdown:
     return d
 
 
+def favorites(on: bool) -> FavoritesButton:
+    button = FavoritesButton()
+    button.set_note("4\u00a0997")
+    button.setChecked(on)
+    return button
+
+
 INTERACTIVE = {
     "AccentButton": lambda: AccentButton("Start run", icon="play"),
     "SecondaryButton": lambda: SecondaryButton("Playlist settings"),
@@ -118,6 +125,8 @@ INTERACTIVE = {
     "GhostButton with key cap": lambda: GhostButton("Paste path", icon="clipboard", key="Ctrl+V"),
     "IconButton": lambda: IconButton("refresh", "Refresh"),
     "IconButton sm": lambda: IconButton("chevR", "Next page", size="sm"),
+    "FavoritesButton": lambda: favorites(False),
+    "FavoritesButton on": lambda: favorites(True),
     "TextInput": lambda: TextInput(placeholder="Filter by author…"),
     "TextInput search": lambda: TextInput("dune", search=True),
     "SpinBox": lambda: SpinBox(maximum=100_000, value=1000),
@@ -491,6 +500,11 @@ check("every variant of a size is one height, so a row of them lines up",
                                             DangerButton("c"), GhostButton("d"),
                                             GhostButton("e", outlined=True))}) == 1
       and AccentButton("a").sizeHint().height() == theme.CONTROL_HEIGHT)
+off, on = favorites(False), favorites(True)
+check("Favorites on and off differ in shape too, and say how many",
+      (off._icon, on._icon) == ("heart", "heartFull") and off.sizeHint() == on.sizeHint()
+      and off.sizeHint().width() > FavoritesButton().sizeHint().width()
+      and off.sizeHint().height() == theme.CONTROL_HEIGHT and off.accessibleDescription() == "4\u00a0997")
 check("a key cap widens its button", GhostButton("Paste", key="Ctrl+V").sizeHint().width()
       > GhostButton("Paste").sizeHint().width())
 

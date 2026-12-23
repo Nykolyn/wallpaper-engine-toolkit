@@ -895,6 +895,11 @@ class TableModel(QAbstractTableModel):
         """The column the rows are sorted by; -1 for none, or while the mark sorts."""
         return self._sort_column if self._mark_order is None else -1
 
+    def sorted_within(self) -> int:
+        """`sort_column`, or while the mark sorts the column that orders the rows of
+        one mark: values that change in it need a `resort`."""
+        return self._sort_column
+
     def sort_order(self):
         return self._sort_order
 
@@ -907,6 +912,12 @@ class TableModel(QAbstractTableModel):
         self._sort_column = column
         self._sort_order = order
         self._mark_order = None
+        self._rebuild()
+        self.endResetModel()
+
+    def resort(self) -> None:
+        """The same filter and sort again, by what the rows say now."""
+        self.beginResetModel()
         self._rebuild()
         self.endResetModel()
 
@@ -2033,6 +2044,13 @@ class Table(QTableView):
         """Favorites first (Ascending) or last, the selection kept as by `sort_by`."""
         self._resort(lambda: self.model().sort_by_mark(order))
         self.sort_changed.emit(-1, order)
+
+    def resort(self) -> None:
+        """`TableModel.resort`, the selection and the place in the table kept."""
+        bar = self.verticalScrollBar()
+        place = bar.value()
+        self._resort(self.model().resort)
+        bar.setValue(place)
 
     def _resort(self, sort: Callable[[], None]) -> None:
         model: TableModel = self.model()

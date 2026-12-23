@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Favorites.** Every wallpaper in the Rotator's Reserve and Current and in the
+  Tracker's playlist has a heart, and a favorite's row is lit. A click on the
+  heart, or Ctrl+D, changes it: in Steam for a Workshop wallpaper, where
+  Wallpaper Engine shows the same favorites, and in the Toolkit's own file for a
+  local copy. **Favorites** beside the filter shows only them, the small heart
+  in the title sorts by them, and a change Steam refuses goes back and says why.
 - **A rotation brings a share of favorites and of wallpapers with a
   Multiplier.** At least 10 % of each batch is drawn from favorites with quota
   and 10 % from wallpapers with a Multiplier above 1; `config.json` takes other
