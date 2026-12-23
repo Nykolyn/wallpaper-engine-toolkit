@@ -474,9 +474,9 @@ rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
 both. Drag an edge of the bar, type a number, or move an edge with the arrow keys
 (1), Page Up and Page Down (10), Home and End; **% | number** changes the unit and
 keeps what it comes to, or the next whole percent above. More than the limit is
-taken as the limit, and a field left empty as 0. A change is saved as it is made,
-a drag when you let go, and holds for the runs that follow; one made in the
-question counts for the run it starts. Nothing is listed again for it: the numbers
+taken as the limit, and a field left empty as 0. A change shows at once, is saved a
+moment later, and holds for the runs that follow; one made in the question counts
+for the run it starts. Nothing is listed again for it: the numbers
 come from the last count of the folders.
 
 Beside each share is what it comes to (*= 20*) and how many wallpapers with quota

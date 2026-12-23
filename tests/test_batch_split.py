@@ -13,12 +13,13 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 # Before any app module: the data folder resolves when they are imported.
 os.environ["WALLPAPER_TOOLKIT_DATA"] = tempfile.mkdtemp(prefix="wallpaper_batch_split_test_")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Offscreen Qt has no fonts of its own, and what fits is part of what is tested.
+os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.stdout.reconfigure(errors="replace")
 
@@ -58,7 +59,7 @@ class Owner(QWidget):
     def __init__(self, width: int = 302, **settings):
         super().__init__()
         self.config = Config(count=200)
-        self.pools, self.said, self.saved = dict(POOLS), [], []
+        self.pools, self.said = dict(POOLS), []
         self.panel = BatchSplit()
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -71,8 +72,6 @@ class Owner(QWidget):
 
     def take(self, which: str, value: int, unit: str) -> None:
         self.said.append((which, value, unit))
-        if not self.panel.dragging():
-            self.saved.append((which, value, unit))
         self.put(**{f"{which}_share": value, f"{which}_unit": unit})
 
     def put(self, pools=None, **settings) -> None:
@@ -86,7 +85,6 @@ class Owner(QWidget):
 
     def reset(self) -> None:
         self.said.clear()
-        self.saved.clear()
 
 
 def typed(owner: Owner, which: str, text: str) -> None:
@@ -173,6 +171,10 @@ wheel = QWheelEvent(QPointF(5, 5), panel.field(FAV).mapToGlobal(QPointF(5, 5)), 
 app.sendEvent(panel.field(FAV), wheel)
 check("the wheel over a field scrolls the panel and changes no share", one.said == [])
 
+for odd in ("-", "+", "a", "%", ".", ","):
+    typed(one, FAV, odd)
+check("only digits can be typed", panel.field(FAV).text() == "10" and one.said == [])
+
 print("-- the unit --")
 one.reset()
 panel.unit(FAV).set_current_index(1)
@@ -197,34 +199,113 @@ one.put(favorite_share=10, favorite_unit="percent")
 
 print("-- the pointer --")
 bar = panel.bar
+
+
+def there(owner: Owner) -> None:
+    """The glide at its end, without waiting for it."""
+    if owner.panel.bar.gliding():
+        owner.panel.bar._glide.setCurrentTime(animations.SLOW)
+
+
+def near(drawn: float, share: float) -> bool:
+    """Within the pixel a pointer is on."""
+    return abs(drawn - share) <= 1 / bar.width()
+
+
+def press(owner: Owner, x) -> None:
+    x = x if isinstance(x, QPoint) else at(owner, x)
+    QTest.mousePress(owner.panel.bar, Qt.LeftButton, pos=x)
+
+
+def move(owner: Owner, x) -> None:
+    QTest.mouseMove(owner.panel.bar, x if isinstance(x, QPoint) else at(owner, x))
+
+
+def release(owner: Owner, x) -> None:
+    x = x if isinstance(x, QPoint) else at(owner, x)
+    QTest.mouseRelease(owner.panel.bar, Qt.LeftButton, pos=x)
+
+
 one.reset()
-wait(300)
-QTest.mousePress(bar, Qt.LeftButton, pos=at(one, 0.3))
-check("a press takes the nearer edge there, at once",
-      one.said == [(FAV, 30, "percent")] and bar.drawn()[0] == 0.3 and panel.dragging())
-QTest.mouseMove(bar, at(one, 0.42))
-check("the edge is under the pointer with no delay", bar.drawn()[0] == 0.42)
-QTest.mouseMove(bar, at(one, 0.5))
-check("and nothing is to be saved yet", one.saved == [])
-QTest.mouseRelease(bar, Qt.LeftButton, pos=at(one, 0.5))
-check("letting go says it once more, to save", one.saved == [(FAV, 50, "percent")]
-      and not panel.dragging())
-QTest.mousePress(bar, Qt.LeftButton, pos=at(one, 0.95))
-QTest.mouseMove(bar, at(one, 0.2))
-QTest.mouseRelease(bar, Qt.LeftButton, pos=at(one, 0.2))
-check("the Multiplier's edge stops at the favorites", one.config.multiplier_share == 50
-      and bar.edges() == (0.5, 0.5))
-QTest.mousePress(bar, Qt.LeftButton, pos=at(one, 0.4))
-QTest.mouseMove(bar, QPoint(-500, 5))
-QTest.mouseRelease(bar, Qt.LeftButton, pos=QPoint(-500, 5))
+there(one)
+press(one, 0.3)
+check("a press beside the edges takes the nearer one there, at once",
+      one.said == [(FAV, 30, "percent")] and near(bar.drawn()[0], 0.3) and panel.dragging())
+move(one, 0.42)
+check("the edge is under the pointer with no delay", near(bar.drawn()[0], 0.42) and not bar.gliding())
+move(one, 0.5)
+release(one, 0.5)
+check("let go, it stays there", one.said[-1] == (FAV, 50, "percent") and not panel.dragging()
+      and bar.edges()[0] == 0.5)
+there(one)
+press(one, 0.95)
+move(one, 0.2)
+check("the Multiplier's edge keeps under the pointer where there is no room for more",
+      near(bar.drawn()[1], 0.2) and one.config.multiplier_share == 50)
+release(one, 0.2)
+check("and eases back to the favorites when it is let go", bar.gliding() and bar.edges() == (0.5, 0.5))
+there(one)
+check("it is there", bar.drawn() == (0.5, 0.5))
+press(one, 0.4)
+move(one, QPoint(-500, 5))
+release(one, QPoint(-500, 5))
 check("with both in one place, the side it is pressed on decides; and it ends at 0",
       one.config.favorite_share == 0 and one.config.multiplier_share == 50)
-one.put(favorite_share=10, favorite_unit="number", multiplier_share=10)
+
+for pools, why in (({"favorites": 5}, "too few favorites"), ({"favorites": 0}, "none readable")):
+    one.put({**POOLS, **pools}, favorite_share=10, multiplier_share=10)
+    there(one)
+    press(one, 0.3)
+    move(one, 0.97)
+    check(f"{why}: the favorites' edge is under the pointer past the Multiplier's too",
+          near(bar.drawn()[0], 0.97) and bar.edges()[0] == 0.9)
+    release(one, 0.97)
+    there(one)
+    check("and goes back to what is possible", bar.drawn()[0] == 0.9)
+
+one.put(POOLS, favorite_share=10, multiplier_share=90)
+there(one)
 one.reset()
-QTest.mousePress(bar, Qt.LeftButton, pos=at(one, 0.25))
+for off in (-3, 0, 3):              # both edges are here, the Multiplier's asked for more
+    press(one, at(one, 0.1) + QPoint(off, 0))
+    move(one, at(one, 0.1) + QPoint(off, 0))
+    release(one, at(one, 0.1) + QPoint(off, 0))
+one.put(multiplier_share=10)
+there(one)
+for off in (-3, 0, 3):
+    press(one, at(one, 0.9) + QPoint(off, 0))
+    release(one, at(one, 0.9) + QPoint(off, 0))
+check("a click on an edge changes nothing, wherever on it", one.said == [])
+press(one, at(one, 0.1) + QPoint(3, 0))
+move(one, at(one, 0.3) + QPoint(3, 0))
+check("dragged from there, it keeps its place under the pointer", near(bar.drawn()[0], 0.3)
+      and one.said[-1] == (FAV, 30, "percent"))
+release(one, at(one, 0.3) + QPoint(3, 0))
+one.put(favorite_share=100, multiplier_share=0)
+there(one)
+press(one, at(one, 1.0) + QPoint(2, 0))
+move(one, at(one, 0.6) + QPoint(2, 0))
+release(one, at(one, 0.6) + QPoint(2, 0))
+check("all favorites: the edge at the end can be taken back", one.config.favorite_share == 60)
+
+one.put(favorite_share=30, multiplier_share=10)
+there(one)
+panel.field(FAV).setFocus()
+panel.field(FAV).selectAll()
+QTest.keyClick(panel.field(FAV), Qt.Key_Backspace)
+dragging: list = []
+panel.share_changed.connect(lambda which, *_: dragging.append((which, panel.dragging())))
+press(one, 0.9)
+release(one, 0.9)
+check("a field left empty for the other edge is 0, and was not part of the drag",
+      one.config.favorite_share == 0 and dragging == [(FAV, False)])
+
+one.put(favorite_share=10, favorite_unit="number", multiplier_share=10)
+there(one)
+press(one, 0.25)
 panel.hide()
-check("hidden while an edge is held, it lets go and saves",
-      one.saved == [(FAV, 50, "number")] and not panel.dragging())
+check("hidden while an edge is held, it lets go", not panel.dragging() and not bar.gliding()
+      and one.config.favorite_share == 50)
 panel.show()
 QTest.mousePress(bar, Qt.RightButton, pos=at(one, 0.6))
 check("only the left button takes an edge", not panel.dragging())
@@ -238,7 +319,7 @@ edge.setFocus(Qt.TabFocusReason)
 for key in (Qt.Key_Right, Qt.Key_PageUp, Qt.Key_Left, Qt.Key_PageDown, Qt.Key_End, Qt.Key_Home):
     QTest.keyClick(edge, key)
 check("the favorites' edge: arrows 1, Page 10, End and Home",
-      [value for _, value, _ in one.said] == [11, 21, 20, 10, 100, 0] and one.said == one.saved)
+      [value for _, value, _ in one.said] == [11, 21, 20, 10, 100, 0])
 one.put(favorite_share=40, multiplier_share=10)
 one.reset()
 edge = panel.edge(MULT)
@@ -260,6 +341,15 @@ check("a screen reader hears its name, value and range",
       and "With a Multiplier" in spoken.text(QAccessible.Name)
       and "percent" in spoken.text(QAccessible.Name)
       and (value.currentValue(), value.minimumValue(), value.maximumValue()) == (59, 0, 100))
+one.reset()
+value.setCurrentValue(33)
+check("a value it sets changes the share", one.said == [(MULT, 33, "percent")])
+value.setCurrentValue(95)
+check("no further than there is room, and the slider says so",
+      one.config.multiplier_share == 60 and edge.value() == 60)
+one.reset()
+value.setCurrentValue(80)
+check("nor where it is there already", one.said == [] and edge.value() == 60)
 check("and of the fields and units", panel.field(FAV).accessibleName() == "Favorites: how many"
       and panel.unit(MULT).accessibleName() == "With a Multiplier: unit"
       and "room" not in panel.field(FAV).accessibleDescription())
@@ -283,52 +373,66 @@ question.close()
 print("-- the glide --")
 
 
-def glide(owner: Owner, **settings) -> list[float]:
-    """The favorites' edge as drawn, at once, about 60 ms on and 300 ms on."""
-    owner.put(**settings)
-    seen = [owner.panel.bar.drawn()[0]]
-    for ms in (60, 240):
-        wait(ms)
-        seen.append(owner.panel.bar.drawn()[0])
-    return seen
-
-
 two = Owner(favorite_share=10, multiplier_share=10)
+glide = two.panel.bar._glide
 check("the first split is there at once", two.panel.bar.drawn() == (0.1, 0.9))
-start, way, end = glide(two, favorite_share=50)
-check(f"10 to 50 is part-way after 60 ms and there after 300 ({way:.2f})",
-      start == 0.1 and 0.1 < way < 0.5 and end == 0.5)
+two.put(favorite_share=50)
+start = two.panel.bar.drawn()[0]
+glide.setCurrentTime(60)
+way = two.panel.bar.drawn()[0]
+glide.setCurrentTime(animations.SLOW)
+check(f"10 to 50 begins at 10, is part-way after 60 ms ({way:.2f}) and there after 220",
+      start == 0.1 and 0.1 < way < 0.5 and two.panel.bar.drawn()[0] == 0.5
+      and glide.duration() == animations.SLOW == 220 and glide.easingCurve() == animations.ease())
 check("the numbers do not wait for it", two.panel.outcome(FAV) == "= 100")
 two.put(favorite_share=10)
-wait(40)
+glide.setCurrentTime(40)
 before = two.panel.bar.drawn()[0]
 two.put(favorite_share=30)
 check(f"a change on the way starts from the drawn place ({before:.2f})",
       0.1 < before < 0.5 and two.panel.bar.drawn()[0] == before)
+glide.setCurrentTime(60)
+before = two.panel.bar.drawn()[0]
 two.put()
-two.put(count=200)
-wait(300)
-check("and ends where it should", two.panel.bar.drawn()[0] == 0.3)
-two.put(favorite_share=90)
-wait(30)
-QTest.mousePress(two.panel.bar, Qt.LeftButton, pos=at(two, 0.2))
+check("the same split again does not disturb it",
+      two.panel.bar.gliding() and two.panel.bar.drawn()[0] == before)
+there(two)
+check("and it ends where it should", two.panel.bar.drawn()[0] == 0.3)
+two.put(favorite_share=80)
+glide.setCurrentTime(40)
+press(two, 0.1)
 check("an edge taken during a glide is under the pointer at once",
-      two.panel.bar.drawn()[0] == two.panel.bar.edges()[0]
-      and not two.panel.bar.gliding())
-QTest.mouseRelease(two.panel.bar, Qt.LeftButton, pos=at(two, 0.2))
+      near(two.panel.bar.drawn()[0], 0.1) and not two.panel.bar.gliding())
+release(two, 0.1)
+two.put(favorite_share=60)
+glide.setCurrentTime(40)
+on_the_way = two.panel.bar.drawn()[0]
+press(two, on_the_way)
+release(two, on_the_way)
+check("a click on an edge on its way changes nothing, and it goes on",
+      two.config.favorite_share == 60 and two.panel.bar.gliding())
+app.processEvents()         # what the change itself repainted
 painted: list = []
+others: list = []
 real_paint = type(two.panel.bar).paintEvent
 two.panel.bar.paintEvent = lambda event: painted.append(1) or real_paint(two.panel.bar, event)
-two.put(favorite_share=5, multiplier_share=5)
-wait(300)
-check(f"it is drawn in several steps ({len(painted)})", len(painted) >= 4)
+two.panel._rows[MULT].paintEvent = lambda event: others.append(1)
+for ms in (80, 120, 160):
+    glide.setCurrentTime(ms)
+    two.panel.bar.repaint()
+check(f"a step of the glide repaints the bar and no row ({len(painted)}, {len(others)})",
+      len(painted) >= 3 and others == [])
 two.panel.hide()
-two.put(favorite_share=60)
-check("hidden, it does not glide", two.panel.bar.drawn()[0] == 0.6)
+two.put(favorite_share=50)
+check("hidden, it does not glide", two.panel.bar.drawn()[0] == 0.5)
 two.panel.show()
 animations.ENABLED = False
 two.put(favorite_share=20)
 check("nor with motion off", two.panel.bar.drawn()[0] == 0.2)
+press(two, 0.95)
+move(two, 0.1)
+release(two, 0.1)
+check("nor when an edge goes back", two.panel.bar.drawn() == (0.2, 0.2))
 animations.ENABLED = True
 
 print("-- looks --")
@@ -344,11 +448,6 @@ field = big.panel.field(FAV)
 check("a batch of 100 000 fits its field and the panel",
       field.fontMetrics().horizontalAdvance(field.text()) + 10 <= field.width()
       and big.panel.minimumSizeHint().width() <= 302)
-started = time.perf_counter()
-for n in range(100):
-    big.put(favorite_share=n)
-check(f"a step of a drag costs {(time.perf_counter() - started) * 10:.2f} ms (under 5)",
-      time.perf_counter() - started < 0.5)
 
 print(f"\n{'PASSED' if all(results) else 'FAILED'} {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

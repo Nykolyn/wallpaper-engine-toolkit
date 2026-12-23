@@ -55,7 +55,7 @@ from datetime import date, datetime, time as day_time, timedelta
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QMargins, QObject, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QHBoxLayout, QScrollArea, QSizePolicy, QStackedWidget,
@@ -89,7 +89,7 @@ from ..ui.kit import (
     ProgressRing, SecondaryButton, SegmentedControl, SpinBox, StepList, Table, TableBar,
     TableFooter, TableModel, TableSummary, TagsCell, TextInput, Toggle, chip_size, format as fmt, label,
 )
-from ..ui.kit.base import Elided, install as install_surface, set_tone
+from ..ui.kit.base import Caster, Elided, Interactive, install as install_surface, set_tone
 from .base import Page, SideScroll
 from .favorites_ui import FavoriteMarks, FavoritesModel, FixtureFavorites
 from .folder_actions import (
@@ -107,6 +107,7 @@ FACTS_DELAY_MS = 300                # a burst of edits reads the folders once
 REPAINT_MS = 250                    # sizes and titles arriving, shown together
 SIZES_DELAY_MS = 200                # the rows on screen once scrolling settles
 RENDER_MS = 80                      # a run's events, drawn together
+SHARE_SAVE_MS = 400                 # keys and a drag, saved together
 PATH_SHOWN = 26                     # characters of a path in a table's summary
 
 REFRESH_TIP = ("Wallpaper Engine is closed for the move and started again afterwards — a "
@@ -181,7 +182,7 @@ def return_caption(p: dict) -> str:
 def with_shares(p: dict, config: Config) -> dict:
     """`p` (`Rotator.preview()`) split by the shares and the batch as `config` has
     them now, from the counts it took: no folder is looked at."""
-    return {**p, "split": split_batch(config, **p["pools"])}
+    return {**p, "count": config.count, "split": split_batch(config, **p["pools"])}
 
 
 def move_caption(p: dict) -> str:
@@ -1319,8 +1320,11 @@ def start_dialog(c: Confirmation, parent: QWidget | None, *, embedded: bool = Fa
     return dialog
 
 
-def show_shares(dialog: ConfirmDialog, p: dict, config: Config) -> None:
-    """The shares, and what they come to, in an open `start_dialog`."""
+def show_shares(dialog: ConfirmDialog, p: dict | None, config: Config) -> None:
+    """The shares, and what they come to, in an open `start_dialog`. None: the
+    folders are not counted, and it stays as it is."""
+    if p is None:
+        return
     dialog.split.set_split(p["split"], config, problem=bool(p["favorites_problem"]))
     dialog.step_caption(1).setText(move_caption(p))
     tone, words = share_note(p)
@@ -1606,23 +1610,34 @@ class _NextRun(GlassPanel):
                 "problem": self.problem._body.text() if not self.problem.isHidden() else ""}
 
 
-class _StepsScroll(QScrollArea):
+class _StepsScroll(Interactive, Caster, QScrollArea):
     """The steps, scrolling in a window too short for them. It asks for the least
     it can do with, so that Start under it stays in view and "Next run" above
-    keeps its height."""
+    keeps its height. A stop for Tab only while there is something to scroll."""
 
     def __init__(self, steps: StepList):
         super().__init__()
         self.setFrameShape(QScrollArea.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.NoFocus)
+        self.setAccessibleName("What a run does")
         self.setWidgetResizable(True)
         self.setWidget(steps)
+        self.verticalScrollBar().rangeChanged.connect(
+            lambda _low, high: self.setFocusPolicy(Qt.TabFocus if high else Qt.NoFocus))
 
     def sizeHint(self) -> QSize:                # noqa: N802 - Qt's name
         return QSize(0, theme.ROTATOR_STEPS_MIN)
 
     minimumSizeHint = sizeHint
+
+    def outside_margins(self) -> QMargins:
+        ring = theme.FOCUS_RING
+        return QMargins(ring, ring, ring, ring)
+
+    def paint_outside(self, painter: QPainter) -> None:
+        if self.focus_visible():
+            theme.paint_focus_ring(painter, QRectF(self.rect()), theme.R_SM)
 
 
 class _Plan(GlassPanel):
@@ -1897,6 +1912,7 @@ class RotatorPage(Page):
         self.multiplier_edits.updated.connect(self._quota_updated)
 
         self._facts_timer = self._timer(FACTS_DELAY_MS, self._read_facts)
+        self._share_timer = self._timer(SHARE_SAVE_MS, self._shares_rest)
         self._repaint_timer = self._timer(REPAINT_MS, self._repaint_library)
         self._sizes_timer = self._timer(SIZES_DELAY_MS, self._request_sizes)
         self._render_timer = self._timer(RENDER_MS, self._render_running)
@@ -1947,7 +1963,8 @@ class RotatorPage(Page):
         install_surface(left)
         under = _column(left, 0)
         under.addWidget(self.side_scroll)
-        under.addWidget(self.plan, 1)
+        self.plan.setFixedWidth(theme.ROTATOR_SIDE)     # the scroll bar above makes room beside it
+        under.addWidget(self.plan, 1, Qt.AlignLeft)
         body.addWidget(left)
 
         self.right = QStackedWidget()
@@ -1958,7 +1975,7 @@ class RotatorPage(Page):
 
         n = self.next_run
         n.batch.valueChanged.connect(self._set_batch)
-        self._follow_split(n.split)
+        n.split.share_changed.connect(self._set_share)
         n.refresh.toggled.connect(self._set_refresh)
         n.settings_link.clicked.connect(lambda: self.navigate.emit("settings"))
         n.reserve.validity_changed.connect(lambda _v: self._render_idle())
@@ -2123,6 +2140,7 @@ class RotatorPage(Page):
         self._stop_library()
 
     def _shutdown(self) -> None:
+        self._save_shares()
         self._stop_library(wait=True)
 
     # -- the config, shared with the Settings page
@@ -2169,17 +2187,31 @@ class RotatorPage(Page):
             self._facts_timer.start()
             self._render_idle()
 
-    def _follow_split(self, split: BatchSplit) -> None:
-        split.share_changed.connect(lambda which, value, unit: self._set_share(
-            which, value, unit, save=not split.dragging()))
-
-    def _set_share(self, which: str, value: int, unit: str, save: bool = True) -> None:
-        """A share of the batch was changed, in the panel or in "Start run N?"."""
+    def _set_share(self, which: str, value: int, unit: str) -> None:
+        """A share of the batch was changed, in the panel or in "Start run N?":
+        shown at once, saved when the keys or the drag have stopped."""
         setattr(self.config, f"{which}_share", value)
         setattr(self.config, f"{which}_unit", unit)
-        if save:
-            self._save_config()
         self._show_shares()
+        self._share_timer.start()
+
+    def _shares_rest(self) -> None:
+        if self.next_run.split.dragging() or (
+                self._question is not None and self._question.split.dragging()):
+            self._share_timer.start()
+        else:
+            self._save_config()
+
+    def _save_shares(self) -> None:
+        """Save a change that still waits, now."""
+        if self._share_timer.isActive():
+            self._share_timer.stop()
+            self._save_config()
+
+    def hideEvent(self, event) -> None:         # noqa: N802 - Qt's name
+        """Another page, or the window closes."""
+        super().hideEvent(event)
+        self._save_shares()
 
     def _set_refresh(self, on: bool) -> None:
         if self.state == "running" or self._showing:
@@ -2594,6 +2626,7 @@ class RotatorPage(Page):
                     and any(self._services.jobs.is_running(k) for k in ("cleaner", "reserve"))))
 
     def _begin_check(self, then_rotate: bool) -> None:
+        self._save_shares()
         self._ensure_loaded()
         self._starting = True
         config = copy.copy(self.config)
@@ -2621,6 +2654,10 @@ class RotatorPage(Page):
         if missing:
             self._say("danger", "Cannot check: folder not found: " + ", ".join(missing))
             return
+        # From here the folders are counted again when it is over, or before the
+        # question; an older look must not come in over that.
+        self._facts_timer.stop()
+        self._offload.forget(self._facts_token)
         self._rotate_after_check = then_rotate
         self._check_finished = None
         self._check_found = None
@@ -2753,10 +2790,11 @@ class RotatorPage(Page):
                          notices=notices)
         dialog = self._question = start_dialog(c, self._dialog_parent())
         self.last_dialog = dialog
-        self._follow_split(dialog.split)
+        dialog.split.share_changed.connect(self._set_share)
         self._show_shares()
         answer = self._answer(dialog)
         self._question = None
+        self._save_shares()
         if not answer:
             self._back_to_idle(None, "")
             return
@@ -3168,7 +3206,7 @@ class RotatorPage(Page):
         n, facts = self.next_run, self.facts
         number = len(self.history.runs) + 1 if self.history is not None else None
         n.head.set_subtitle(f"run {number}" if number else "")
-        p = facts.preview if facts is not None else None
+        p = self._counts()
         n.reset.set_body(selection_line(p) if p is not None else "")
         n.reset.setVisible(bool(n.reset.body()))
         n.set_protected(protected_line(p) if p is not None else "")
@@ -3189,13 +3227,17 @@ class RotatorPage(Page):
         self.plan.start.setEnabled(not problem and self.state == "idle" and not self._busy()
                                    and self.history is not None)
 
+    def _counts(self) -> dict | None:
+        """The last count of the folders, for the batch and the shares as they are
+        now; None before the first."""
+        p = self.facts.preview if self.facts is not None else None
+        return with_shares(p, self.config) if p is not None else None
+
     def _show_shares(self) -> None:
         """The split as the shares and the batch are now: in the panel, in what a
         run does, and in "Start run N?" while it is open."""
         n, facts, config = self.next_run, self.facts, self.config
-        p = facts.preview if facts is not None else None
-        if p is not None:
-            p = with_shares(p, config)
+        p = self._counts()
         if p is not None and p["split"].batch:
             n.split.set_split(p["split"], config, problem=bool(p["favorites_problem"]))
         else:       # not counted yet, or nothing to draw from: the shares as asked

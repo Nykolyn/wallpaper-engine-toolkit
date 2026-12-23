@@ -298,8 +298,10 @@ aside and failed (per step), the folder last moved and the playlist's fate;
   `retry_failures` (`RetryWorker`), `rebuild_playlist`
   (`PlaylistRebuildWorker`), and `DuplicatesDialog` (`DuplicatesListWorker`,
   then `DuplicateActionWorker`). A share of the batch changed in Next run or in
-  "Start run N?" goes through `_set_share`, which saves it (a drag, once let go)
-  and `_show_shares` in both. Each is a `begin("rotator", …, activity=…)`:
+  "Start run N?" goes through `_set_share`: `_show_shares` shows it in both at
+  once, and one timer saves it when the keys or the drag have rested
+  (`SHARE_SAVE_MS`), or at once on Start, on closing the question and on leaving
+  the page. Each is a `begin("rotator", …, activity=…)`:
   check, cleanup, run, retry, rebuild, duplicates_delete, duplicates_return.
   Workers are kept in a module set until they finish (`_park`), so a page going
   never takes a running thread with it. What used to be a message box is
@@ -907,8 +909,9 @@ spinners.
 - **The split of a batch glides** (`BatchSplit`): a share typed, stepped by a key,
   or changed by the unit, the batch or the other panel eases the bar's edges to
   their place from where they are drawn, on one `QVariantAnimation` that repaints
-  the bar alone. An edge being dragged follows the pointer at once, and so do the
-  first split and a hidden bar's.
+  the bar alone. An edge that is held stays under the pointer, past what there is
+  to be had too, and eases back when it is let go. The first split and a hidden
+  bar's are there at once.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).
@@ -928,7 +931,7 @@ named as in the design, and each has all of the design's states.
 | `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default), `FavoritesButton` (a toggle over a table: favorites only, `set_note` their number). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
 | `inputs.py` | `TextInput` (`search=True`, `set_error(message)`), `SpinBox` (mono, `1 000` with a no-break space), `Dropdown` (`add_item(text, data, count=)`, `add_section`, `add_separator`, `prefix="SORT"`) and its list, `DropdownPopup` |
 | `selection.py` | `Checkbox`, `Toggle` (`knob_position`), `SegmentedControl` (two to four segments, `changed`; `pad=` for a tighter one), `Pagination` (`page_changed`), `page_numbers(pages, current)` |
-| `split.py` | `BatchSplit`: a rotation's batch as a bar with two edges, and a row for each share (a field, `% \| number`, what it comes to). `set_split(split, config, counted=, problem=)` shows it; `share_changed(which, value, unit)` says what the user asked for, at each step of a drag (`dragging()`) and once more when it ends. Each edge is a slider to the keyboard and a screen reader |
+| `split.py` | `BatchSplit`: a rotation's batch as a bar with two edges, and a row for each share (a field, `% \| number`, what it comes to). `set_split(split, config, counted=, problem=)` shows it; `share_changed(which, value, unit)` says what the user asked for, at each key and each step of a drag (`dragging()`), so its owner saves with a delay. Each edge is a slider to the keyboard and a screen reader |
 | `chips.py` | `Chip(variant, text=None)` in exactly fourteen variants; `chip_pixmap` and `chip_size` for delegates |
 | `panels.py` | `GlassPanel` (`tone=`, `padding=`), `Overline`, `Rule` (a hairline between two parts of a panel), `IconDisc` (a glyph in a tinted circle before a panel's title: a clean run's tick), `CardTitle`, `Callout` (`tone=`, `title=`, `add_action`), `MetricStrip`, `EmptyState` (`width=`, `add_content` for a console excerpt or numbers between the words and the actions), `StepList`, `ActivityLine`, `Spinner` |
 | `base.py` | the state model and the surfaces, below; `label(text, type, tone)`, `Glyph`, `Elided` (one line cut with an ellipsis, whole in its tool tip) and `LiveDot` (the pulse of a running job); `tab_stops(root)` and `chain_tabs(widgets)` for the Tab order (see [Keyboard](#keyboard-and-accessibility)) |

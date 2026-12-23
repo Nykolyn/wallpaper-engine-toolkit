@@ -6,13 +6,14 @@ for each share: a field, `% | number`, and what it comes to (`= 20`), with why
 when that is less than was asked for.
 
 It keeps nothing of its own: `share_changed(which, value, unit)` says what the
-user asked for, and the owner answers with `set_split(split, config)`. While an
-edge is dragged (`dragging()`) that is every step of the way; letting go says the
-last one again, and that is the one to save.
+user asked for, and the owner answers with `set_split(split, config)`. It comes
+with every key and every step of a drag, so an owner that saves waits a little,
+and for as long as an edge is held (`dragging()`).
 
 The bar's edges stand where the shares were asked for, the coloured parts end
-where the wallpapers do. A change glides there over `motion.slow`; an edge being
-dragged stays under the pointer.
+where the wallpapers do. A change glides there over `motion.slow`. An edge that is
+held stays under the pointer, also where there is nothing to be had, and eases
+back from there when it is let go.
 """
 from __future__ import annotations
 
@@ -71,7 +72,6 @@ class _Bar(QWidget):
     """The batch as one bar. Works in shares of it, 0 to 1 from the left."""
 
     pulled = Signal(str, float)     # an edge and where the pointer has it
-    let_go = Signal()
     stepped = Signal(str, float)    # an edge moved by a key, ± how much
 
     def __init__(self, parent: QWidget | None = None):
@@ -80,6 +80,9 @@ class _Bar(QWidget):
         self.setCursor(Qt.SizeHorCursor)
         self.setToolTip("Drag an edge to change a share")
         self.held: str | None = None
+        self._pointer = 0.0             # where the held edge is, and how far off its
+        self._offset = 0.0              # middle it was taken
+        self._last_x = 0.0
         self._words = ("", "")
         # the two edges, then where the favorites end and the Multiplier's begin
         self._from = self._at = self._to = None
@@ -119,14 +122,22 @@ class _Bar(QWidget):
         shorter ones for when those do not fit."""
         self._words = words
         if to != self._to:
-            glides = (self._to is not None and self.held is None and animations.ENABLED
-                      and self.isVisible())
-            self._glide.stop()
-            self._from, self._to = self._at, to
-            if glides:
-                self._glide.start()
-            else:
-                self._at = to
+            first, self._to = self._to is None, to
+            self._settle(glide=not first)
+        self.update()
+
+    def _settle(self, glide: bool = True) -> None:
+        """Bring the drawn edges to where they belong, a held one to the pointer."""
+        self._glide.stop()
+        if self.held is not None:
+            left, right, *parts = self._to
+            self._at = ((self._pointer, right, *parts) if self.held == FAVORITE else
+                        (left, self._pointer, *parts))
+        elif glide and self._at != self._to and animations.ENABLED and self.isVisible():
+            self._from = self._at
+            self._glide.start()
+        else:
+            self._at = self._to
         self.update()
 
     def _step(self, t) -> None:
@@ -148,40 +159,44 @@ class _Bar(QWidget):
     def mousePressEvent(self, event) -> None:   # noqa: N802 - Qt's name
         if event.button() != Qt.LeftButton or self._to is None:
             return
-        x = event.position().x()
-        left, right = (self.x_of(share) for share in self._to[:2])
-        nearer = abs(x - left) < abs(x - right) or (left == right and x < left)
-        self.held = FAVORITE if nearer else MULTIPLIER
-        self.edge[self.held].setFocus(Qt.MouseFocusReason)
-        if self.gliding():
-            self._glide.stop()
-            self._at = self._to
-        self._pull(x)
+        x = self._last_x = event.position().x()
+        left, right = (self.x_of(share) for share in self._at[:2])
+        if left == right:       # at the very end only the favorites' can move
+            which = FAVORITE if x < left or self._at[1] == 1 else MULTIPLIER
+        else:
+            which = FAVORITE if abs(x - left) < abs(x - right) else MULTIPLIER
+        middle = left if which == FAVORITE else right
+        # Before it is held: a field left empty turns into 0 now, which is no drag.
+        self.edge[which].setFocus(Qt.MouseFocusReason)
+        self.held = which
+        if abs(x - middle) <= theme.SPLIT_GRIP_HELD / 2:
+            self._offset = x - middle       # taken by the edge itself: a click changes nothing
+            self._pointer = self._share_at(middle)
+            self._settle()
+        else:
+            self._offset = 0.0
+            self._pull(x)
 
     def mouseMoveEvent(self, event) -> None:    # noqa: N802 - Qt's name
-        if self.held is not None:
-            self._pull(event.position().x())
+        x = event.position().x()
+        if self.held is not None and x != self._last_x:
+            self._last_x = x
+            self._pull(x)
 
     def mouseReleaseEvent(self, event) -> None:     # noqa: N802 - Qt's name
-        if event.button() == Qt.LeftButton:
-            self._release()
+        if event.button() == Qt.LeftButton and self.held is not None:
+            self.held = None
+            self._settle()
 
     def hideEvent(self, event) -> None:         # noqa: N802 - Qt's name
         super().hideEvent(event)
-        self._release()
-        if self.gliding():
-            self._glide.stop()
-            self._at = self._to
+        self.held = None
+        self._settle(glide=False)
 
     def _pull(self, x: float) -> None:
-        self.pulled.emit(self.held, self._share_at(x))
-        self.update()
-
-    def _release(self) -> None:
-        if self.held is not None:
-            self.held = None
-            self.update()
-            self.let_go.emit()
+        self._pointer = self._share_at(x - self._offset)
+        self.pulled.emit(self.held, self._pointer)
+        self._settle()
 
     # -- painting
 
@@ -239,8 +254,8 @@ class _Bar(QWidget):
 
 
 class _Field(SpinBox):
-    """A share's number, without arrows. More than the limit becomes the limit;
-    left empty, it becomes 0."""
+    """A share's number, without arrows. Only digits; more than the limit becomes
+    the limit; left empty, it becomes 0."""
 
     def __init__(self):
         super().__init__(maximum=100)
@@ -251,7 +266,9 @@ class _Field(SpinBox):
 
     def validate(self, text: str, pos: int):
         digits = self._digits(text)
-        if digits.isdecimal() and int(digits) > self.maximum():
+        if digits and not (digits.isascii() and digits.isdigit()):
+            return QValidator.Invalid, text, pos
+        if digits and int(digits) > self.maximum():
             text = str(self.maximum())
             return QValidator.Acceptable, text, len(text)
         return super().validate(text, pos)
@@ -338,12 +355,12 @@ class BatchSplit(QWidget):
         column.addWidget(Overline("Split of the batch"))
         self.bar = _Bar()
         self.bar.pulled.connect(self._pulled)
-        self.bar.let_go.connect(self._let_go)
         self.bar.stepped.connect(self._stepped)
+        for which, edge in self.bar.edge.items():
+            edge.valueChanged.connect(lambda value, w=which: self._told(w, value))
         column.addWidget(self.bar)
         self._asked: dict[str, tuple[int, str]] = {}
         self._split: Split | None = None
-        self._moved: str | None = None          # the edge that changed its share since it was taken
         self._rows = {which: _Share(which) for which in SHARES}
         for which, row in self._rows.items():
             column.addWidget(row)
@@ -368,8 +385,9 @@ class BatchSplit(QWidget):
             edge = self.bar.edge[which]
             edge.setAccessibleName(f"{NAMES[which]}, " + (
                 "percent of the batch" if unit == "percent" else "number of wallpapers"))
-            edge.setRange(0, 100 if unit == "percent" else max(batch, value))
-            edge.setValue(value)
+            with QSignalBlocker(edge):
+                edge.setRange(0, 100 if unit == "percent" else max(batch, value))
+                edge.setValue(value)
 
         caption, warns = self._favorites_caption(split, problem) if counted else ("", False)
         self._rows[FAVORITE].show_outcome(f"= {fmt.count(split.favorites)}", caption, warns)
@@ -427,13 +445,11 @@ class BatchSplit(QWidget):
 
     # -- what the user asks for
 
-    def _ask(self, which: str, value: int, unit: str | None = None) -> bool:
-        asked = (int(value), unit or self._asked[which][1])
-        if asked == self._asked[which]:
-            return False
-        self._asked[which] = asked
-        self.share_changed.emit(which, *asked)
-        return True
+    def _ask(self, which: str, value: int, unit: str | None = None) -> None:
+        asked = (value, unit or self._asked[which][1])
+        if asked != self._asked[which]:
+            self._asked[which] = asked
+            self.share_changed.emit(which, *asked)
 
     def _turn(self, which: str, unit: str) -> None:
         """The same number of wallpapers in the other unit; when that is no whole
@@ -454,20 +470,24 @@ class BatchSplit(QWidget):
     def _pulled(self, which: str, at: float) -> None:
         whole = 100 if self._asked[which][1] == "percent" else max(1, self._split.batch)
         share = at if which == FAVORITE else 1 - at
-        if self._ask(which, min(int(share * whole + 0.5), self._reach(which))):
-            self._moved = which
-
-    def _let_go(self) -> None:
-        which, self._moved = self._moved, None
-        if which is not None:
-            self.share_changed.emit(which, *self._asked[which])
+        self._ask(which, min(int(share * whole + 0.5), self._reach(which)))
 
     def _stepped(self, which: str, by: float) -> None:
+        # from where the edge is, whatever was asked
+        self._move(which, min(self._asked[which][0], self._reach(which)) + by)
+
+    def _told(self, which: str, value: int) -> None:
+        """A screen reader set the slider's value."""
+        self._move(which, value)
+        edge = self.bar.edge[which]
+        with QSignalBlocker(edge):
+            edge.setValue(self._asked[which][0])
+
+    def _move(self, which: str, to: float) -> None:
         reach = self._reach(which)
-        now = min(self._asked[which][0], reach)     # where the edge is, whatever was asked
-        to = max(0, min(reach, now + by))
-        if to != now:
-            self._ask(which, to)
+        to = max(0, min(reach, to))
+        if to != min(self._asked[which][0], reach):
+            self._ask(which, int(to))
 
     def keyPressEvent(self, event) -> None:     # noqa: N802 - Qt's name
         # Enter ends the typing here; in a dialog it would go on to its default button.

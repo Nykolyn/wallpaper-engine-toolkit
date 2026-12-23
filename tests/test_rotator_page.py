@@ -31,6 +31,8 @@ TMP = Path(tempfile.mkdtemp(prefix="wallpaper_rotator_page_test_"))
 os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 (TMP / "data").mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Offscreen Qt has no fonts of its own, and what fits is part of what is tested.
+os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"))
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
@@ -38,7 +40,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 # on CI) cannot always print; a check must not fail for the way its name is shown.
 sys.stdout.reconfigure(errors="replace")
 
-from PySide6.QtCore import QPoint, Qt                                     # noqa: E402
+from PySide6.QtCore import QPoint, Qt, QTimer                                     # noqa: E402
 from PySide6.QtTest import QTest                                          # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget          # noqa: E402
 
@@ -1112,12 +1114,12 @@ looked.clear()
 rows_before = [row for row, *_ in share_page.plan.steps._rows]
 share_page._set_share("favorite", 70, "percent")
 share_page._set_share("multiplier", 50, "percent")
-wait_for(lambda: False, page_module.FACTS_DELAY_MS + 100)
-check("a share is saved and shown at once, and nothing is listed again for it",
-      saved_shares() == (70, "percent", 50, "percent") and looked == []
-      and move_words() == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
+check("a share is shown at once",
+      move_words() == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
       and share_page.texts()["next"]["selection"]
       == "The shares ask for 240 of 200. Favorites go first.")
+check("and saved in a moment, with no folder listed again",
+      wait_for(lambda: saved_shares() == (70, "percent", 50, "percent"), 5000) and looked == [])
 check("without building the steps again", rows_before == [r for r, *_ in share_page.plan.steps._rows])
 check("Start is in view with that warning", start_in_view())
 saves: list = []
@@ -1128,14 +1130,39 @@ QTest.mousePress(split_bar, Qt.LeftButton, pos=split_bar.rect().center())
 for x in range(150, 60, -10):
     QTest.mouseMove(split_bar, split_bar.rect().topLeft() + QPoint(x, 5))
 dragged = move_words()
+wait_for(lambda: False, page_module.SHARE_SAVE_MS + 150)
+held_still = list(saves)
 QTest.mouseRelease(split_bar, Qt.LeftButton, pos=QPoint(60, 5))
-check("a drag is followed by the words and saved once, at its end",
-      len(saves) == 1 and dragged.split()[0] != "140"
+check("a drag is followed by the words, and saved once it is let go, not while it is held",
+      dragged.split()[0] != "140" and held_still == [] and wait_for(lambda: saves == [1], 5000)
       and saved_shares()[0] == share_config.favorite_share < 25)
+saves.clear()
+split.field("favorite").setFocus()
+split.field("favorite").selectAll()
+QTest.keyClicks(split.field("favorite"), "33")
+QTest.keyClick(split.field("favorite"), Qt.Key_Up)
+check("typing and keys are saved once, when they stop", saves == []
+      and wait_for(lambda: saves == [1], 5000) and saved_shares()[0] == 34)
+share_page._set_share("favorite", 35, "percent")
+share_page.hide()
+check("leaving the page saves at once", saved_shares()[0] == 35)
+share_page.show()
+share_page._set_share("favorite", 36, "percent")
+share_page._shutdown()
+check("and so does the end of the app", saved_shares()[0] == 36)
+split.field("favorite").selectAll()
+QTest.keyClick(split.field("favorite"), Qt.Key_Backspace)
+edge_x = QPoint(round(split_bar.x_of(split_bar.drawn()[1])), 5)
+QTest.mousePress(split_bar, Qt.LeftButton, pos=edge_x)
+QTest.mouseRelease(split_bar, Qt.LeftButton, pos=edge_x)
+share_page._save_shares()
+check("a field left empty for the other edge is 0 in memory and on disk",
+      share_config.favorite_share == 0 and saved_shares()[0] == 0)
 share_page._set_share("favorite", 0, "percent")
 share_page._set_share("multiplier", 0, "percent")
 check("0 and 0: the ordinary draw, Start in view", start_in_view()
       and move_words() == "0 favorites · 0 with a Multiplier · 200 drawn from the rest")
+share_page._save_shares()
 again = RotatorPage(Config.load(), svc, favorites=FakeFavorites())
 check("a new page reads the saved shares, a 0 too",
       again.next_run.split.field("favorite").text() == "0"
@@ -1159,11 +1186,23 @@ def refuse_to_save(self):
 
 Config.save = refuse_to_save
 share_page.messages.clear()
-share_page._set_share("favorite", 11, "percent")
-check("a share that cannot be saved says so", share_page.messages[-1][0] == "danger"
-      and "could not be saved" in share_page.messages[-1][1])
+for value in (11, 12, 13):
+    share_page._set_share("favorite", value, "percent")
+wait_for(lambda: share_page.messages, 5000)
+check("shares that cannot be saved say so once", len(share_page.messages) == 1
+      and share_page.messages[0][0] == "danger" and "could not be saved" in share_page.messages[0][1])
 Config.save = real_save
 share_page._set_share("favorite", 10, "percent")
+share_page._save_shares()
+
+share_page._take_facts(NextRunFacts(None, preview(count=1000, available_unique=640), None, None, None))
+check("the quota warning is about the batch as it is now, not as it was counted",
+      share_page.texts()["next"]["reset"] == "" and "200 drawn" not in move_words())
+share_page.next_run.batch.setValue(1000)
+check("and comes at once with a larger one", share_page.texts()["next"]["reset"]
+      == "Only 640 wallpapers with quota — this batch contains 640")
+share_page.next_run.batch.setValue(200)
+share_page._facts_timer.stop()
 
 counted_as(problem="favorites.sqlite: file is not a database", favorites=0)
 check("favorites that cannot be read are a warning, and Start stays on",
@@ -1177,6 +1216,21 @@ share_page._take_facts(NextRunFacts(None, preview(
     ("custom",), 900, 3))
 check("with everything there is to say, Start is still in view", start_in_view()
       and share_page.next_run.reset.isVisible() and share_page.next_run.notice.isVisible())
+wait_for(lambda: False, 50)         # the scroll bar has made its room
+check("Next run scrolls then, and the two panels keep one width",
+      share_page.side_scroll.scrolls() and share_page.next_run.width() == share_page.plan.width()
+      == theme.ROTATOR_SIDE)
+steps_scroll = share_page.plan.steps.parentWidget().parentWidget()
+steps_scroll.setFocus(Qt.TabFocusReason)
+QTest.keyClick(steps_scroll, Qt.Key_Down)
+check("the steps can be reached with Tab and scrolled by key where they scroll",
+      bool(steps_scroll.focusPolicy() & Qt.TabFocus) and steps_scroll.focus_visible()
+      and steps_scroll.verticalScrollBar().value() > 0
+      and steps_scroll.accessibleName() == "What a run does")
+share_host.resize(984, 1000)
+app.processEvents()
+check("and are no stop for Tab where they do not", steps_scroll.focusPolicy() == Qt.NoFocus)
+share_host.resize(984, 600)
 share_page.history.notice = ""
 counted_as()
 
@@ -1186,35 +1240,81 @@ seen_in_question: dict = {}
 def change_there(dialog) -> bool:
     """Someone changes the shares in the question, and starts."""
     seen_in_question["before"] = (dialog.split.outcome("favorite"), dialog.share_note.text())
-    QTest.keyClicks(dialog.split.field("favorite"), "")
     dialog.split.field("favorite").setValue(70)
     dialog.split.unit("multiplier").set_current_index(1)
     dialog.split.field("multiplier").setValue(100)
     seen_in_question.update(
         after=(dialog.split.outcome("favorite"), dialog.split.outcome("multiplier")),
         step=dialog.step_caption(1).text(), note=dialog.share_note.text(),
-        panel=split.outcome("favorite"), saved=saved_shares())
+        panel=split.outcome("favorite"))
     return True
 
 
 started_with: list = []
 share_page._answer = change_there
 share_page._rotate = lambda p, number: started_with.append(
-    (share_page.config.favorite_share, share_page.config.multiplier_share))
+    (share_page.config.favorite_share, share_page.config.multiplier_share, saved_shares()))
 share_page._set_state("running")
 share_page._confirm_with(share_page.facts)
 check("the question shows the shares", seen_in_question["before"]
       == ("= 20", "A change here is kept for the runs that follow."))
-check("changed there, its step and note follow at once, the panel too, and it is saved",
+check("changed there, its step and note follow at once, and the panel too",
       seen_in_question["after"] == ("= 140", "= 60")
       and seen_in_question["step"] == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
       and seen_in_question["note"] == "The shares ask for 240 of 200. Favorites go first."
-      and seen_in_question["panel"] == "= 140"
-      and seen_in_question["saved"] == (70, "percent", 100, "number"))
-check("and the run starts with them", started_with == [(70, 100)])
-del share_page._rotate, share_page._answer
+      and seen_in_question["panel"] == "= 140")
+check("and the run starts with them, saved by then",
+      started_with == [(70, 100, (70, "percent", 100, "number"))])
+del share_page._answer
+
+
+def in_the_question(act) -> None:
+    """The real question, open and waiting, and someone at the keyboard."""
+    def now() -> None:
+        dialog = share_page.last_dialog
+        try:
+            act(dialog)
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+    share_page._set_state("running")
+    started_with.clear()
+    QTimer.singleShot(100, now)
+    share_page._confirm_with(share_page.facts)
+
+
+still_open: list = []
+
+
+def type_and_leave(dialog) -> None:
+    field = dialog.split.field("favorite")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "25")
+    QTest.keyClick(field, Qt.Key_Return)
+    still_open.append(dialog.isVisible())
+    QTest.keyClick(field, Qt.Key_Escape)
+    still_open.append(dialog.isVisible())
+
+
+def type_and_start(dialog) -> None:
+    field = dialog.split.field("favorite")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "35")
+    QTest.mouseClick(dialog.confirm_button(), Qt.LeftButton)
+
+
+in_the_question(type_and_leave)
+check("in the real question: Enter in a field does not start, Esc closes it and starts nothing",
+      still_open == [True, False] and started_with == [])
+check("and what was typed is kept", share_config.favorite_share == 25 and saved_shares()[0] == 25
+      and split.field("favorite").text() == "25")
+in_the_question(type_and_start)
+check("Start uses what was typed", [s[0] for s in started_with] == [35] and saved_shares()[0] == 35)
+del share_page._rotate
 share_page._set_state("idle")
-check("back in the panel they are what they were made there", split.field("favorite").text() == "70"
+check("back in the panel they are what they were made there", split.field("favorite").text() == "35"
       and split.unit("multiplier").current_index() == 1)
 question = start_dialog(confirmation(preview(protected=2, duplicates_expected=2), 39, refresh=True),
                         None)
@@ -1225,7 +1325,29 @@ page_module.show_shares(question, preview(shares={"favorite_share": 70, "multipl
                         Config(favorite_share=70, multiplier_share=50))
 app.processEvents()
 check("a warning in the question moves nothing in it", question.panel.height() == height)
+page_module.show_shares(question, None, Config())
+check("with nothing counted, the question stays as it is", question.split.outcome("favorite") == "= 700")
 question.close()
+
+go_on = threading.Event()
+newer = share_page.facts
+
+
+def older_look() -> NextRunFacts:
+    go_on.wait(20)
+    return NextRunFacts(error="an older look at the folders")
+
+
+share_page._facts_token = share_page._offload.run(older_look, share_page._take_facts)
+share_page._answer = lambda dialog: False
+share_page._begin_check(then_rotate=False)
+wait_for(lambda: share_page.state == "running")
+go_on.set()
+wait_for(lambda: share_page.state == "idle")
+wait_for(lambda: False, 200)
+check("a look at the folders from before the check does not come in over it",
+      share_page.facts is newer)
+del share_page._answer
 share_host.close()
 
 # ==== the fixtures =============================================================================
