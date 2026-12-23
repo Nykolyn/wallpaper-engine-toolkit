@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 
 from ... import theme
 from . import format as fmt, marks
-from .tables import Cell, MarkCell, TableModel, _text_of, paint_row_ground, thumb_tile
+from .tables import (
+    Cell, MarkCell, TableModel, _text_of, paint_empty, paint_row_ground, thumb_tile,
+)
 from .thumbs import ThumbLoader
 
 SIZE = "row"
@@ -289,6 +291,10 @@ class ThumbGrid(QListView):
         if event.button() == Qt.LeftButton and self._mark_at(event.position()) == row \
                 and self._mark(row).mark != "unknown":
             self.mark_clicked.emit(row)
+
+    def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
+        super().paintEvent(event)
+        paint_empty(self)
 
     def viewportEvent(self, event) -> bool:     # noqa: N802 - Qt's name
         if event.type() == QEvent.Leave:

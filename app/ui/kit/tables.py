@@ -726,6 +726,7 @@ class TableModel(QAbstractTableModel):
         self._sort_column = -1
         self._sort_order = Qt.AscendingOrder
         self._mark_order = None             # over the column's sort, which it keeps
+        self.empty_text = ""                # what a view says while no row shows
         self._display: list[int] = []       # item index, or -(group index + 1)
         self._group_rows: list[int] = []
         self._stripe = bytearray()
@@ -979,6 +980,18 @@ class TableModel(QAbstractTableModel):
             if role == Qt.TextAlignmentRole:
                 return int(ALIGNMENTS[self.columns[section].align] | Qt.AlignVCenter)
         return None
+
+
+def paint_empty(view: QAbstractItemView) -> None:
+    """The model's `empty_text` at the top of a view that has no rows."""
+    model = view.model()
+    if isinstance(model, TableModel) and model.empty_text and not model.rowCount():
+        painter = QPainter(view.viewport())
+        painter.setFont(theme.font("type.bodySm"))
+        painter.setPen(theme.color("text.mid"))
+        pad = theme.TABLE_PAD
+        painter.drawText(QRectF(pad, 0, view.viewport().width() - 2 * pad, theme.TABLE_EMPTY),
+                         Qt.AlignCenter | Qt.TextWordWrap, model.empty_text)
 
 
 # ---- painting a row -----------------------------------------------------------------------------
@@ -2612,11 +2625,12 @@ class Table(QTableView):
         model = self.model()
         if not isinstance(model, TableModel):
             return
-        painter = QPainter(self.viewport())
         area = event.rect()
         first = self.rowAt(area.top())
         if first < 0:
+            paint_empty(self)
             return
+        painter = QPainter(self.viewport())
         last = self.rowAt(area.bottom())
         if last < 0:
             last = model.rowCount() - 1

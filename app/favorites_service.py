@@ -34,9 +34,11 @@ class FavoritesService(QObject):
     mark_changed = Signal(str, str)     # the folder clicked; add, remove or refused
     refused = Signal(str, str)          # the folder clicked, why
     read_failed = Signal(str)           # why Steam's list was not read
+    read_done = Signal()                # it was read whole
 
-    # From the worker: the file as last read, the click it settles, what went wrong.
-    _arrived = Signal(object, object, str)
+    # From the worker: the file as last read, the click it settles, what went wrong,
+    # whether Steam's list was read.
+    _arrived = Signal(object, object, str, bool)
 
     LINGER = 1.5            # seconds the Steam connection outlives a click
     REFUSED_MS = 5000
@@ -84,6 +86,11 @@ class FavoritesService(QObject):
     def problem(self) -> str:
         """Why the file cannot be read, or ""."""
         return self._seen.problem if self._seen is not None else ""
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the file has been looked at yet: every mark is unknown before."""
+        return self._seen is not None
 
     def value(self, folder: str) -> bool | None:
         if self._seen is None:
@@ -144,13 +151,15 @@ class FavoritesService(QObject):
             self._wake.notify()
         self._thread.join(2)
 
-    def _receive(self, seen: Favorites, click: _Click | None, reason: str) -> None:
+    def _receive(self, seen: Favorites, click: _Click | None, reason: str, read: bool) -> None:
         if self._stopped():
             return
         before, self._seen = self._seen, seen
         if click is None:
             if reason:
                 self.read_failed.emit(reason)
+            elif read:
+                self.read_done.emit()
         elif self._wanted.get(click.key) is click:      # else a newer one is on its way
             del self._wanted[click.key]
             if reason:
@@ -267,7 +276,7 @@ class FavoritesService(QObject):
         return True
 
     def _read(self, force: bool) -> None:
-        reason = ""
+        reason, read = "", False
         try:
             if self._look():            # the other process may have read it just now
                 self._tell()
@@ -280,14 +289,14 @@ class FavoritesService(QObject):
                 ids = read_favorites(connect=lambda: self._connect(cancelled=self._stopped),
                                      between=self._serve_between, cancelled=self._stopped)
                 self._store.replace_steam(ids, started)
-                self._failed_at = None
+                self._failed_at, read = None, True
         except Exception as err:  # noqa: BLE001 — the old list stays, and the pages say why
             self._failed_at = self._clock()
             reason = str(err) or type(err).__name__
         with self._wake:
             self._reading = False
-        if self._look() or reason:
-            self._tell(reason=reason)
+        if self._look() or reason or read:
+            self._tell(reason=reason, read=read)
 
     def _serve_between(self) -> int:
         before = self._accepted
@@ -300,11 +309,11 @@ class FavoritesService(QObject):
             self._ugc.close()
             self._ugc = None
 
-    def _tell(self, click: _Click | None = None, reason: str = "") -> None:
+    def _tell(self, click: _Click | None = None, reason: str = "", read: bool = False) -> None:
         if self._stopped():
             return
         try:
-            self._arrived.emit(self._latest, click, reason)
+            self._arrived.emit(self._latest, click, reason, read)
         except RuntimeError:
             pass                        # the window went while the worker was busy
 

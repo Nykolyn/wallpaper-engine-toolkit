@@ -635,6 +635,8 @@ class PlaylistModel(FavoritesModel):
             return TagsCell(row.tags) if row.tags else fmt.DASH
         if column == 7:
             return row.age or fmt.DASH
+        if column in (MULTIPLIER, REMAINING) and not self.quota_name(row):
+            return fmt.DASH
         if column == MULTIPLIER:
             name = self.quota_name(row)
             return multiplier_cell(self.quota, name,
@@ -662,9 +664,9 @@ class PlaylistModel(FavoritesModel):
         if column == SHOWN_FOR:
             return row.shown_for
         if column in (MULTIPLIER, REMAINING):
-            if self.quota is None:
-                return 1 if column == MULTIPLIER else 0
             name = self.quota_name(row)
+            if self.quota is None or not name:
+                return 1 if column == MULTIPLIER else 0
             return self.quota.multiplier(name) if column == MULTIPLIER else self.quota.remaining(name)
         return super().sort_key(row, column)
 
@@ -679,7 +681,9 @@ class PlaylistModel(FavoritesModel):
 
     @staticmethod
     def quota_name(row: PlaylistRow) -> str:
-        return os.path.basename(os.path.normpath(row.folder))
+        """The folder's name; "" for a row that has no folder."""
+        name = os.path.basename(os.path.normpath(row.folder))
+        return "" if name == "." else name
 
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.EditRole or index.column() != MULTIPLIER \
@@ -1117,7 +1121,7 @@ class TrackerPage(Page):
         self._offload = _Offload(self)
         self.multiplier_edits = MultiplierEdits(multipliers, self._offload, self._say, self)
         self.multiplier_edits.changed.connect(self.multiplier_changed.emit)
-        self.favorites = FavoriteMarks(favorites, self._say, self)
+        self.favorites = FavoriteMarks(favorites, self)
 
         self._build()
         self.favorites.settled.connect(self._favorites_settled)
@@ -1480,6 +1484,7 @@ class TrackerPage(Page):
         """"201 wallpapers": the playlist the table shows, deleted ones not
         counted — and whose, when it is not the leading monitor's."""
         self.favorites.show_count(self.model)
+        self.favorites.explain_empty(self.model, self._filtering(), "No wallpaper matches this filter.")
         monitor = self._list_monitor or self.table_monitor()
         p = next((r for r in self._results if r.monitor == monitor), None)
         if p is None:
@@ -1651,7 +1656,7 @@ class TrackerPage(Page):
     def _show_rows(self, monitor: str, rows: list[PlaylistRow], in_order: bool,
                    now: datetime) -> None:
         same = monitor == self._list_monitor
-        scroll = self.table.verticalScrollBar().value() if same else 0
+        places = self._places() if same else (0, 0)
         self._list_monitor = monitor
         if self._deleted:
             rows = [row for row in rows if folder_key(row.folder) not in self._deleted]
@@ -1662,7 +1667,7 @@ class TrackerPage(Page):
         self.model.destination = self._destination()
         self.model.set_playlist(rows, in_order, now)
         self._apply_filter()
-        self.table.verticalScrollBar().setValue(scroll)
+        self._go_to(places)
         self._count_footer()
         self._follow_scroll()
 
@@ -1702,6 +1707,7 @@ class TrackerPage(Page):
         self.favorites.show_only(self.favorites.button.isChecked())
         self.model.release()
         self._apply_filter()
+        self._count_footer()
 
     def _favorites_settled(self) -> None:
         if self.model.filter_outdated():
@@ -1717,11 +1723,21 @@ class TrackerPage(Page):
 
     def _apply_filter(self) -> None:
         text = self.filter.text()
-        scroll = self.table.verticalScrollBar().value()
+        places = self._places()
         self.model.set_filter(self.model.among_favorites(
             (lambda row: row_matches(row, text)) if text.strip() else None))
         self._select_on_screen()
-        self.table.verticalScrollBar().setValue(scroll)
+        self._go_to(places)
+
+    def _places(self) -> tuple[int, int]:
+        """How far the table and the grid are scrolled."""
+        return self.table.verticalScrollBar().value(), self.grid.verticalScrollBar().value()
+
+    def _go_to(self, places: tuple[int, int]) -> None:
+        self.table.verticalScrollBar().setValue(places[0])
+        if self.grid_shown():
+            self.grid.doItemsLayout()       # after a reset it has nowhere to scroll to until laid out
+            self.grid.verticalScrollBar().setValue(places[1])
 
     def _select_on_screen(self) -> None:
         index = next((i for i, row in enumerate(self.model.items()) if row.on_screen), -1)

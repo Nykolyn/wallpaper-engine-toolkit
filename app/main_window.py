@@ -182,7 +182,14 @@ class StatusBinding(QObject):
         self._show = show
         self._now = now
         self._seen: set[int] = set()        # finished jobs whose page was looked at since
+        self._note = ""
         jobs.changed.connect(self.update)
+        self.update()
+
+    def set_note(self, text: str) -> None:
+        """Said in place of "Nothing running" until it is taken back with "": work
+        under way, or an ending not looked at yet, comes first."""
+        self._note = text
         self.update()
 
     def acknowledge(self, page: str) -> None:
@@ -212,7 +219,7 @@ class StatusBinding(QObject):
             return
         last = self.jobs.last_finished()
         if last is None:
-            self.line.set_idle("Nothing running")
+            self.line.set_idle(self._note or "Nothing running")
             return
         go = (lambda page=last.page: self._show(page))
         if last.result == "problems" and last.number not in self._seen:
@@ -225,7 +232,7 @@ class StatusBinding(QObject):
         if last.result == "clean" and last.number not in self._seen:
             self.line.set_ok(f"{last.title} finished cleanly · {last.summary}")
             return
-        self.line.set_idle(f"Nothing running · {self._ended(last)}")
+        self.line.set_idle(self._note or f"Nothing running · {self._ended(last)}")
 
     def _ended(self, job) -> str:
         what = ("last run" if job.tool == "rotator" and job.title.startswith("Run ")

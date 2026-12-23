@@ -217,11 +217,15 @@ file functions to raise there):
   name's `MarkCell` (`mark_cell`), filters (`favorites_only`, `among_favorites`)
   and sorts by the service's marks, answered from memory; a row clicked goes on
   being filtered and sorted by the mark it had (`hold`) until the user filters
-  or sorts again (`release`), so a click never moves it. `FavoriteMarks` is a
+  or sorts again (`release`), so a click never moves it; clicks made while the
+  model is not on screen are not held. `look()` reads all the marks once for the
+  count and the filter. `FavoriteMarks` is a
   page's side of the service: `attach(model, view)`, the button and its count,
-  `settled` once a burst of changes is over. `FavoritesWatch`, one per window,
-  polls every two seconds while either page is on screen and says a refusal, a
-  failed read and an unreadable file. Fixtures take `FixtureFavorites`. The first
+  the words for an empty list, `settled` once a burst of changes is over.
+  `FavoritesWatch`, one per window, polls every two seconds while one of its pages
+  is on screen and the window is not minimised, and says a refusal, an unreadable
+  file and a failed read: a toast if any page's Refresh asked for it
+  (`FavoriteMarks.asked`), else `StatusBinding.set_note` until `read_done`. Fixtures take `FixtureFavorites`. The first
   `refresh()` is the window's, `theme.FAVORITES_READ_DELAY` after its pages.
 - The rename of Mark [protected] is
   `protect_folder(folder)` on a thread of the page's own `_Offload` (the
@@ -972,7 +976,8 @@ out). `Table.refresh_columns()` lays the header out again
 when a model's column widths change. `set_rows(items, groups=[Group(...)],
 group_of=fn)` puts header rows over runs of items ("ALREADY SHOWN THIS CYCLE ·
 4 of 201"); sorting stays inside each group, a filter is `set_filter(fn)`, `Table.resort()`
-does both again for values that changed, and
+does both again for values that changed, `empty_text` is what a view says while
+no row shows, and
 the zebra restarts under each header. The model holds a list of ints, not a
 row object per item: 33 000 rows build in about 4 ms and sort in under 30.
 

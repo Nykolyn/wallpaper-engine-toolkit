@@ -16,10 +16,12 @@ class FakeFavorites(QObject):
     mark_changed = Signal(str, str)
     refused = Signal(str, str)
     read_failed = Signal(str)
+    read_done = Signal()
 
     def __init__(self, parent=None, *, on=()):
         super().__init__(parent)
         self.on = {mark_key(folder) for folder in on}
+        self.loaded = True              # False: before the first look at the file
         self.unread = False             # Steam's list was never read
         self.problem = ""
         self.failed: set = set()
@@ -30,7 +32,7 @@ class FakeFavorites(QObject):
             key = mark_key(folder)
         except ValueError:
             return None
-        if self.problem or (self.unread and key[0] == "steam"):
+        if self.problem or not self.loaded or (self.unread and key[0] == "steam"):
             return None
         return key in self.on
 

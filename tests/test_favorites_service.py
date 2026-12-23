@@ -122,12 +122,14 @@ class Case:
             self.store.replace_steam(listed, time.time())
         self.ahead = 0.0
         self.said: list = []
+        self.reads: list = []
         self.shown: list = []           # the value of folder 1 each time a page would repaint
         self.service = s = FavoritesService(store=self.store, connect=self.steam,
                                             clock=lambda: time.time() + self.ahead)
         s.mark_changed.connect(lambda folder, how: self.said.append((folder, how)))
         s.refused.connect(lambda folder, reason: self.said.append(("refused", folder, reason)))
         s.read_failed.connect(lambda reason: self.said.append(("read failed", reason)))
+        s.read_done.connect(lambda: self.reads.append(s.value(ONE)))
         s.changed.connect(lambda: self.shown.append(s.value(ONE)))
 
     def __enter__(self):
@@ -400,7 +402,7 @@ def test_failed_read_keeps_the_list():
     with Case("failed", listed=["1"]) as c:
         c.service.refresh()
         c.settle()
-        assert c.steam.connects == 0, "read less than a day ago"
+        assert c.steam.connects == 0 and c.reads == [], "read less than a day ago"
         c.steam.down = "Steam is not running"
         c.ahead = 25 * 3600
         c.service.refresh()
@@ -408,6 +410,7 @@ def test_failed_read_keeps_the_list():
         c.service.refresh()
         c.settle()
         assert c.said == [("read failed", "Steam is not running")] and c.steam.connects == 1
+        assert c.reads == []
         assert c.service.value(ONE) is True and c.store.snapshot().steam == {"1"}
         c.service.refresh(force=True)
         wait_for(lambda: len(c.said) == 2)
@@ -416,6 +419,7 @@ def test_failed_read_keeps_the_list():
         c.service.refresh()
         wait_for(lambda: c.service.value(ONE) is False)
         assert c.store.snapshot().steam == {"3"} and len(c.said) == 2
+        assert c.reads == [False], "said once, with the new list in place"
 
 
 def test_the_list_is_dated_before_its_first_page():

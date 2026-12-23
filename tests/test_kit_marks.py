@@ -528,6 +528,22 @@ numbered.sort_by_mark(Qt.AscendingOrder)
 numbered_table._header_clicked(0)
 check("the column that is the order given undoes a sort by the mark", numbered.mark_order() is None)
 
+print("-- a list with nothing in it --")
+for view in (Table(), ThumbGrid(0)):
+    nothing = Rows(COLUMNS, [])
+    view.setModel(nothing)
+    view.resize(420, 300)
+    blank = grab(view)
+    nothing.empty_text = "No folder matches this filter."
+    said = grab(view)
+    nothing.set_rows(rows("on"))
+    grab(view)              # the grid lays its cards out as it is first drawn
+    app.processEvents()
+    full = grab(view)
+    nothing.empty_text = ""
+    check(f"an empty {type(view).__name__} says why, and one with rows does not",
+          said != blank and grab(view) == full)
+
 print("-- a big preview, scrolled sideways --")
 theme.THUMB["row"] = (250, 250, 8)
 wide = Rows([Column("Size", 300), Column("Wallpaper", None, thumb="row", min_width=420, mark=True)],

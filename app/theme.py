@@ -772,6 +772,7 @@ THUMB_GAP = 9            # a thumb to the text beside it
 # 1 280 px the Tracker's playlist has 199 px for a thumb and its title, the Rotator's
 # reserve 157; from about 1 400 px both draw the whole 200.
 THUMB_NARROWER = {"row": "rowsm", "rowsm": "rowxs"}
+TABLE_EMPTY = 120        # the height an empty table's words are centred in
 TABLE_WORDS_MIN = 80
 
 PROGRESS_HEIGHTS = (3, 4, 5, 6, 8)

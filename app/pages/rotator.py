@@ -1822,7 +1822,7 @@ class RotatorPage(Page):
         self._offload = _Offload(self)
         self.multiplier_edits = MultiplierEdits(multipliers, self._offload, self._say, self)
         self.multiplier_edits.changed.connect(self.multiplier_changed.emit)
-        self.favorites = FavoriteMarks(favorites, self._say, self)
+        self.favorites = FavoriteMarks(favorites, self)
         self._opened_last: tuple[str, float] = ("", 0.0)
         self._open_failed = _Said(self)
         self._open_failed.said.connect(self._could_not_open)
@@ -2309,7 +2309,11 @@ class RotatorPage(Page):
             items = [f"The {'reserve' if view == 'reserve' else 'myprojects'} folder is not set"]
         self.summary.set_items(items)
         footer = fmt.counted(total, "folder")
-        if shown != total:
+        filtering = bool(self.filter.text().strip())
+        self.favorites.explain_empty(model, filtering, "No folder matches this filter.")
+        if model.favorites_only and not filtering and favorites is not None:
+            footer = fmt.counted(favorites, "favorite")
+        elif shown != total:
             footer = f"{fmt.count(shown)} of {footer}"
         self.footer.set_text(footer)
         self.open_button.setEnabled(bool(root))

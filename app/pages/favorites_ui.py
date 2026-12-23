@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Iterable
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 
 from .. import animations
 from ..engines.favorites import mark_key
@@ -42,6 +42,7 @@ class FavoritesModel(TableModel):
         self.favorites = None               # the service, or a fixture's stand-in
         self.favorites_only = False
         self._held: dict[tuple[str, str], bool] = {}
+        self._look: tuple[list, set[int], bool] | None = None       # see `look`
 
     # -- what a page's model says of a row
 
@@ -67,8 +68,9 @@ class FavoritesModel(TableModel):
             return "Deleting it…"
         if mark == "unknown":
             return ("Not known: this wallpaper has no folder" if _key(folder) is None else
-                    "Not known: the favorites cannot be read"
-                    if self.favorites is not None and self.favorites.problem else "")
+                    "" if self.favorites is None else
+                    "Not known: the favorites cannot be read" if self.favorites.problem else
+                    "" if self.favorites.loaded else "Not known yet: the favorites are being read")
         steam = mark_key(folder)[0] == "steam"
         if mark in ("on", "off"):
             return f"{marks.tip(mark)} ({'saved in Steam' if steam else 'kept by the Toolkit'})"
@@ -83,6 +85,9 @@ class FavoritesModel(TableModel):
 
     def hold(self, folder: str, was: bool) -> None:
         self._held.setdefault(_key(folder), was)
+
+    def let_go(self, folder: str) -> None:
+        self._held.pop(_key(folder), None)
 
     def release(self) -> None:
         self._held.clear()
@@ -104,11 +109,15 @@ class FavoritesModel(TableModel):
         return lambda item: self.mark_key(item) is True and (matches is None or matches(item))
 
     def filter_outdated(self) -> bool:
-        """Whether favorites only would show other rows now than it does."""
+        """Whether favorites only would show other rows now than it does. Only the
+        rows whose mark differs from their being shown are asked about: after one's
+        own clicks those are the rows clicked."""
         keep = self._filter
         if not self.favorites_only or keep is None:
             return False
-        return any(keep(item) != (self.row_of_item(i) >= 0) for i, item in enumerate(self.items()))
+        items = self.items()
+        shown = {i for i in self._display if i >= 0}
+        return any(keep(items[i]) != (i in shown) for i in shown ^ self.look()[0])
 
     # -- all of them
 
@@ -120,17 +129,22 @@ class FavoritesModel(TableModel):
         key = _key(folder)
         return (i for i, other in enumerate(self.folders()) if _key(other) == key)
 
-    def count_favorites(self) -> int | None:
-        """None while one of the marks is not known."""
-        if self.favorites is None:
-            return None
-        count = 0
-        for folder in self.folders():
-            on = self.favorites.value(folder) if folder else False
-            if on is None:
-                return None
-            count += on
-        return count
+    def look(self) -> tuple[set[int], bool]:
+        """The indices of the favorites, and whether every mark is known. Read once,
+        until `look_again` or other rows: 38 000 take 15 ms."""
+        if self._look is None or self._look[0] is not self.items():
+            on, known = set(), self.favorites is not None
+            for i, folder in enumerate(self.folders() if known else ()):
+                value = self.favorites.value(folder) if folder else False
+                if value:
+                    on.add(i)
+                elif value is None:
+                    known = False
+            self._look = self.items(), on, known
+        return self._look[1:]
+
+    def look_again(self) -> None:
+        self._look = None
 
 
 class FavoriteMarks(QObject):
@@ -138,21 +152,19 @@ class FavoriteMarks(QObject):
     only them. `service` None: every mark is unknown."""
 
     settled = Signal()      # marks changed a moment ago: the filter and the counts may be old
+    asked = Signal()        # Refresh was pressed, and Steam's list is read
 
-    def __init__(self, service, say: Callable[[str, str], None], page):
+    def __init__(self, service, page):
         super().__init__(page)
         self.service = service
         self.button = FavoritesButton(page)
-        self._say, self._page = say, page
+        self._page = page
         self._views: list[tuple[FavoritesModel, object]] = []
-        self._counts: dict[FavoritesModel, tuple[list, int | None]] = {}
-        self._asked = False                 # Refresh was pressed: a failure is worth a toast
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS)
         self._settle.timeout.connect(self._settled)
         if service is not None:
             service.changed.connect(self._changed)
             service.mark_changed.connect(self._mark_changed)
-            service.read_failed.connect(self._read_failed)
 
     def attach(self, model: FavoritesModel, view) -> None:
         """A Table or a ThumbGrid that shows `model`."""
@@ -167,9 +179,9 @@ class FavoriteMarks(QObject):
     def use(self, stand_in) -> None:
         """A fixture's marks in place of the service's."""
         self.service = None
-        self._counts.clear()
         for model, _ in self._views:
             model.favorites = stand_in
+            model.look_again()
 
     def shown(self) -> None:
         """The page has come on screen."""
@@ -180,7 +192,7 @@ class FavoriteMarks(QObject):
     def refresh(self) -> None:
         """Read Steam's list now."""
         if self.service is not None:
-            self._asked = True
+            self.asked.emit()
             self.service.refresh(force=True)
 
     def title(self, folder: str) -> str:
@@ -194,17 +206,27 @@ class FavoriteMarks(QObject):
 
     def show_count(self, model: FavoritesModel) -> int | None:
         """Put the number of `model`'s favorites on the button, and return it."""
-        items, count = self._counts.get(model, (None, None))
-        if items is not model.items():
-            count = model.count_favorites()
-            self._counts[model] = model.items(), count
-        self.button.set_note("" if count is None else fmt.count(count))
-        problem = model.favorites is not None and model.favorites.problem
-        self.button.setToolTip(
-            "Show favorites only" if count is not None else
-            "The favorites cannot be read" if problem else
-            "Steam's list has not been read: only the favorites kept by the Toolkit")
-        return count
+        on, known = model.look()
+        self.button.set_note(fmt.count(len(on)) if known else "")
+        self.button.setToolTip("Show favorites only" if known else self._why_not_known(model))
+        return len(on) if known else None
+
+    def explain_empty(self, model: FavoritesModel, filtering: bool, nothing_matches: str) -> None:
+        """Give `model` the words for a list its filter leaves empty."""
+        words = (nothing_matches if filtering else "" if not model.favorites_only else
+                 "No favorites yet. Click the heart beside a name to add one." if model.look()[1]
+                 else self._why_not_known(model))
+        if words != model.empty_text:
+            model.empty_text = words
+            self._repaint()
+
+    @staticmethod
+    def _why_not_known(model: FavoritesModel) -> str:
+        if model.favorites is not None and model.favorites.problem:
+            return "The favorites cannot be read"
+        if model.favorites is None or not model.favorites.loaded:
+            return "The favorites are being read"
+        return "Steam's list has not been read: only the favorites kept by the Toolkit"
 
     def _press(self, model: FavoritesModel, row: int) -> None:
         item = model.item_at(row)
@@ -213,29 +235,32 @@ class FavoriteMarks(QObject):
 
     def _mark_changed(self, folder: str, how: str) -> None:
         on = self.service.value(folder)
-        for model, view in self._views:
-            if on is not None:
+        seen = {model for model, view in self._views if view.isVisible()}
+        for model in {model for model, _ in self._views}:
+            if model not in seen:
+                model.let_go(folder)            # nobody saw the click: no row to keep in its place
+            elif how != "refused" and on is not None:
                 model.hold(folder, not on)
+        for model, view in self._views:
             if view.isVisible():
                 for i in model.items_in(folder):
                     if model.row_of_item(i) >= 0:
                         view.play_mark(model.row_of_item(i), how)
 
-    def _changed(self) -> None:
+    def _repaint(self) -> None:
         for _, view in self._views:
             view.viewport().update()
+
+    def _changed(self) -> None:
+        self._repaint()
         if not self._settle.isActive():
             self._settle.start()
 
     def _settled(self) -> None:
-        self._counts.clear()
+        for model, _ in self._views:
+            model.look_again()
         if self._page.isVisible():          # otherwise when it is `shown`
             self.settled.emit()
-
-    def _read_failed(self, reason: str) -> None:
-        if self._asked:
-            self._asked = False
-            self._say("warn", f"Steam's favorites were not read: {_sentence(reason)}")
 
 
 class FavoritesWatch(QObject):
@@ -246,16 +271,31 @@ class FavoritesWatch(QObject):
         super().__init__(window)
         self._window, self._service, self._pages = window, service, pages
         self._problem = ""
+        self._asked = False                 # Refresh was pressed: a failure is worth a toast
         self._timer = QTimer(self, interval=POLL_MS)
-        self._timer.timeout.connect(self.look)
-        self._timer.start()
+        self._timer.timeout.connect(service.poll)
         service.changed.connect(self._changed)
         service.refused.connect(self._refused)
         service.read_failed.connect(self._read_failed)
+        service.read_done.connect(self._read_done)
+        for page in pages:
+            page.favorites.asked.connect(self._refresh_asked)
+        for widget in (window, *pages):
+            widget.installEventFilter(self)
 
-    def look(self) -> None:
-        if not self._window.isMinimized() and any(page.isVisible() for page in self._pages):
+    def eventFilter(self, _watched, event) -> bool:      # noqa: N802 - Qt's name
+        if event.type() in (QEvent.Show, QEvent.Hide, QEvent.WindowStateChange):
+            QTimer.singleShot(0, self, self._follow)     # once it has happened
+        return False
+
+    def _follow(self) -> None:
+        """Look for the other process's changes while there is a heart to see."""
+        seen = not self._window.isMinimized() and any(page.isVisible() for page in self._pages)
+        if not seen:
+            self._timer.stop()
+        elif not self._timer.isActive():
             self._service.poll()
+            self._timer.start()
 
     def _changed(self) -> None:
         problem, self._problem = self._problem, self._service.problem
@@ -269,20 +309,34 @@ class FavoritesWatch(QObject):
         pages = sorted(self._pages, key=lambda page: not page.isVisible())
         title = (next(filter(None, (page.favorites.title(folder) for page in pages)), "")
                  or os.path.basename(folder))
-        what = ("Steam refused the change." if mark_key(folder)[0] == "steam"
-                else "The change was not saved.")
+        steam = mark_key(folder)[0] == "steam"
+        if on is None:
+            what = "Steam refused the change of" if steam else "The change was not saved:"
+            self._window.toasts.show_toast(f"{what} “{title}”. {_sentence(reason)}", "warn")
+            return
+        what = "Steam refused the change." if steam else "The change was not saved."
         self._window.toasts.show_toast(
             f"{what} “{title}” is {'still' if on else 'still not'} a favorite. {_sentence(reason)}",
             "warn", action="Try again", on_action=lambda: self._again(folder, on))
 
-    def _again(self, folder: str, on: bool | None) -> None:
+    def _again(self, folder: str, on: bool) -> None:
         if self._service.value(folder) == on:       # else it was changed since, from its heart
             self._service.toggle(folder)
 
+    def _refresh_asked(self) -> None:
+        self._asked = True
+
+    def _read_done(self) -> None:
+        self._asked = False
+        self._window.status_binding.set_note("")
+
     def _read_failed(self, reason: str) -> None:
-        status = self._window.status
-        if status.state() == "idle":                # not over a run, or how one ended
-            status.set_idle(f"Steam's favorites were not read: {reason}")
+        words = f"Steam's favorites were not read: {reason}"
+        if self._asked:
+            self._asked = False
+            self._window.toasts.show_toast(_sentence(words), "warn")
+        else:
+            self._window.status_binding.set_note(words)
 
 
 def _sentence(reason: str) -> str:
@@ -292,7 +346,7 @@ def _sentence(reason: str) -> str:
 class FixtureFavorites:
     """The marks of made-up folders."""
 
-    problem = ""
+    problem, loaded = "", True
 
     def __init__(self, folders: Iterable[str]):
         self._on = {mark_key(folder) for folder in folders}

@@ -66,7 +66,7 @@ from app.pages.rotator import (                                           # noqa
 )
 from app.services import snapshot as snapshot_module                      # noqa: E402
 from app.services.snapshot import LAST_RUN, PlaylistProgress, Reading, RunSummary  # noqa: E402
-from app.ui.kit import NavState, format as fmt                  # noqa: E402
+from app.ui.kit import NavState, format as fmt                            # noqa: E402
 from fake_favorites import FakeFavorites                                  # noqa: E402
 
 theme.apply(app)
@@ -883,19 +883,26 @@ check("the counts follow", wait_for(lambda: "4 favorites" in fav_page.summary.it
       and fav_page.favorites.button.note() == "4")
 
 counted: list = []
-real_count = fav_model.count_favorites
-fav_model.count_favorites = lambda: counted.append(1) or real_count()
+real_folders = fav_model.folders
+fav_model.folders = lambda: counted.append(1) or real_folders()
 for _ in range(30):
     service.changed.emit()
 wait_for(lambda: False, SETTLED)
 check(f"a burst of changes counts them once ({len(counted)})", len(counted) == 1)
-del fav_model.count_favorites
+del fav_model.folders
 
 fav_page.favorites.button.click()
 check("Favorites leaves the favorites only", fav_model.favorites_only
       and fav_shown() == ["[protected] gorse", "alder", "birch", "elm"])
+check("and the footer counts those", fav_page.footer.text() == "4 favorites")
 fav_page.filter.setText("l")
-check("together with the text", wait_for(lambda: fav_shown() == ["alder", "elm"]))
+check("together with the text", wait_for(lambda: fav_shown() == ["alder", "elm"])
+      and fav_page.footer.text() == "2 of 7 folders")
+fav_page.filter.setText("nowhere")
+check("a filter nothing matches says so", wait_for(lambda: fav_shown() == [])
+      and fav_model.empty_text == "No folder matches this filter.")
+fav_page.filter.setText("l")
+wait_for(lambda: len(fav_shown()) == 2)
 fav_page.show_view("current")
 check("and in Current too, with Current's own count",
       fav_page.models["current"].item_rows() == 2 and fav_page.favorites.button.note() == "2")
@@ -917,8 +924,31 @@ wait_for(lambda: False, SETTLED)
 fav_page.filter.setText("")
 check("it goes once the filter is used again",
       wait_for(lambda: fav_shown() == ["[protected] gorse", "alder", "elm", "fern"]))
+fav_click("elm")
+fav_page._refilter()
+check("removed and filtered again, a row is gone", "elm" not in fav_shown())
+service.refuse(in_reserve("elm"), "a made-up reason")
+check("and listed again once the change is refused, with the count",
+      wait_for(lambda: "elm" in fav_shown()) and "4 favorites" in fav_page.summary.items()
+      and fav_page.favorites.button.note() == "4")
+looks: list = []
+real_keep = fav_model._filter
+fav_model._filter = lambda item: looks.append(item) or real_keep(item)
+fav_click("fern")
+wait_for(lambda: False, SETTLED)
+check(f"after one's own click only that row is looked at again ({looks})", set(looks) <= {"fern"})
+fav_click("fern")
+fav_page._refilter()
+before = set(service.on)
+service.elsewhere(*(in_reserve(n) for n in ("elm", "alder", "fern", "gorse")))
+check("with no favorite left, the list says how to add one", wait_for(lambda: fav_shown() == [])
+      and fav_model.empty_text == "No favorites yet. Click the heart beside a name to add one.")
+service.on = before
+service.changed.emit()
+wait_for(lambda: len(fav_shown()) == 4)
 fav_page.favorites.button.click()
-check("Favorites off again shows every folder", len(fav_shown()) == len(fav_names))
+check("Favorites off again shows every folder", len(fav_shown()) == len(fav_names)
+      and fav_model.empty_text == "" and fav_page.footer.text() == "7 folders")
 
 fav_table.sort_by_mark()
 first = ["[protected] gorse", "alder", "elm", "fern"]
@@ -959,6 +989,12 @@ fav_click("fern")
 check("a folder being deleted keeps its mark and takes no click",
       service.calls == [] and fav_mark("fern") == "on")
 fav_model.deleting.clear()
+service.loaded = False
+service.changed.emit()
+check("before the first look at the file, the marks are being read, and Steam is not to blame",
+      wait_for(lambda: fav_page.favorites.button.toolTip() == "The favorites are being read")
+      and fav_model.cell("elm", 0).mark_tip == "Not known yet: the favorites are being read")
+service.loaded = True
 service.problem = "favorites.sqlite could not be used: file is not a database"
 service.changed.emit()
 fav_click("elm")
