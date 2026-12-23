@@ -670,12 +670,6 @@ class PlaylistModel(FavoritesModel):
             return self.quota.multiplier(name) if column == MULTIPLIER else self.quota.remaining(name)
         return super().sort_key(row, column)
 
-    def folder_of(self, row: PlaylistRow) -> str:
-        return row.folder
-
-    def title_of(self, row: PlaylistRow) -> str:
-        return row.title
-
     def is_deleting(self, row: PlaylistRow) -> bool:
         return bool(self.deleting) and folder_key(row.folder) in self.deleting
 

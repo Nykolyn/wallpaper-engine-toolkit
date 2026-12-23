@@ -21,6 +21,7 @@ from .wallpaper_delete import workshop_id
 
 DB_NAME = "favorites.sqlite"
 SCHEMA_VERSION = 1
+NOT_CARRIED = "its favorite was not carried over"
 
 _SCHEMA = (
     "CREATE TABLE local (name TEXT PRIMARY KEY)",
@@ -63,6 +64,12 @@ class Favorites:
 
     def is_local(self, name: str) -> bool:
         return identity(name) in self.local
+
+
+class Kept(str):
+    """Where a copy of a wallpaper is now; `note` says so if its favorite is not there."""
+
+    note = ""
 
 
 class FavoritesStore:
@@ -168,6 +175,20 @@ class FavoritesStore:
             if _meta(conn, "imported") is None:
                 conn.executemany("INSERT OR IGNORE INTO local VALUES (?)", keys)
                 conn.execute("INSERT INTO meta VALUES ('imported', '1')")
+
+
+def carry_over(on: bool | None, target: str | os.PathLike, store: FavoritesStore | None = None) -> Kept:
+    """`FavoritesStore.carry` for a wallpaper just put at ``target``, which stays there
+    whatever happens to its mark. ``on`` None: the original's was not known."""
+    kept = Kept(target)
+    try:
+        if on is not None:
+            (store or FavoritesStore()).carry(on, target)
+            return kept
+    except Exception:  # noqa: BLE001 — said in the note
+        pass
+    kept.note = NOT_CARRIED
+    return kept
 
 
 def _mark(conn: sqlite3.Connection, table: str, key: str, on: bool) -> None:

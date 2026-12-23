@@ -1,5 +1,4 @@
-"""Favorites on the pages whose tables list wallpapers: the Rotator's and the
-Tracker's do all of this alike.
+"""Favorites on the pages whose tables list wallpapers, which do all of this alike.
 
 `FavoritesModel` puts a heart on a row and leaves only the favorites when asked.
 `FavoriteMarks` is one page's side of the service: its views, its filter button.
@@ -9,6 +8,7 @@ what went wrong. None of them reads a file: the service answers from memory.
 from __future__ import annotations
 
 import os
+from functools import cached_property
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
@@ -20,6 +20,7 @@ from ..ui.kit import FavoritesButton, MarkCell, TableModel, format as fmt, marks
 # A burst of changes is counted once, and after the heart has played: counting
 # 38 000 folders takes two of its frames.
 SETTLE_MS = animations.MARK_ADD + 60
+READING = "Reading Steam's favorites…"
 POLL_MS = 2000              # between two looks for what the tray changed
 
 
@@ -47,13 +48,13 @@ class FavoritesModel(TableModel):
     # -- what a page's model says of a row
 
     def folder_of(self, item) -> str:
-        raise NotImplementedError
+        return item.folder
 
     def title_of(self, item) -> str:
-        raise NotImplementedError
+        return item.title
 
     def is_deleting(self, item) -> bool:
-        raise NotImplementedError
+        return False
 
     # -- the mark
 
@@ -148,8 +149,8 @@ class FavoritesModel(TableModel):
 
 
 class FavoriteMarks(QObject):
-    """One page's favorites: the hearts in its views and the button that leaves
-    only them. `service` None: every mark is unknown."""
+    """One page's favorites: the hearts in its views, and for a page that uses it the
+    button that leaves only them. `service` None: every mark is unknown."""
 
     settled = Signal()      # marks changed a moment ago: the filter and the counts may be old
     asked = Signal()        # Refresh was pressed, and Steam's list is read
@@ -157,14 +158,20 @@ class FavoriteMarks(QObject):
     def __init__(self, service, page):
         super().__init__(page)
         self.service = service
-        self.button = FavoritesButton(page)
         self._page = page
+        self._waiting: Callable[[], None] | None = None     # a job, for Steam's list
         self._views: list[tuple[FavoritesModel, object]] = []
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS)
         self._settle.timeout.connect(self._settled)
         if service is not None:
             service.changed.connect(self._changed)
             service.mark_changed.connect(self._mark_changed)
+            service.read_done.connect(self._go_on)
+            service.read_failed.connect(self._go_on)
+
+    @cached_property
+    def button(self) -> FavoritesButton:
+        return FavoritesButton(self._page)
 
     def attach(self, model: FavoritesModel, view) -> None:
         """A Table or a ThumbGrid that shows `model`."""
@@ -194,6 +201,36 @@ class FavoriteMarks(QObject):
         if self.service is not None:
             self.asked.emit()
             self.service.refresh(force=True)
+
+    # -- a job that takes the marks along
+
+    def when_known(self, folders: Iterable[str], start: Callable[[dict], None]) -> None:
+        """Call `start` with the mark of each folder: now, or if one needs Steam's list and
+        that was never read, once it has been. One still None then is not known."""
+        def go() -> None:
+            start({folder: self.service.value(folder) if self.service is not None else None
+                   for folder in folders})
+        if (self.service is None or self.service.problem
+                or all(self.service.value(folder) is not None for folder in folders)):
+            go()
+        else:
+            self._waiting = go
+            self.service.refresh(force=True)    # unforced, it may end without a word
+
+    def stop_waiting(self) -> bool:
+        """Forget the job `when_known` has not started yet; False if there is none."""
+        waiting, self._waiting = self._waiting, None
+        return waiting is not None
+
+    def _go_on(self, *_) -> None:
+        waiting, self._waiting = self._waiting, None
+        if waiting is not None:
+            waiting()
+
+    def written(self) -> None:
+        """A job has written marks: show them everywhere."""
+        if self.service is not None:
+            self.service.poll()
 
     def title(self, folder: str) -> str:
         """What the page calls the wallpaper in `folder`, or ""."""

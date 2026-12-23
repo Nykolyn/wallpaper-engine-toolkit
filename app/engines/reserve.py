@@ -8,6 +8,7 @@ from pathlib import Path
 from .. import secrets
 from ..settings import app_data_dir
 from . import file_copy
+from .favorites import FavoritesStore, Kept, carry_over
 from .library import find_workshop_content
 from .library_index import LibraryIndex
 from .steam_api import DETAILS_BATCH, SUMMARY_BATCH, SteamClient, SteamError
@@ -118,7 +119,9 @@ def scan(reserve, *, current=None, workshop=None, cache_path=None, index_path=No
 
 @file_copy.background_io()
 def copy_to_reserve(folder, reserve, *, ugc=None, on_progress=None, cancelled=lambda: False,
-                    kept=None, current=None):
+                    kept=None, current=None, favorite: bool | None = None,
+                    store: FavoritesStore | None = None) -> Kept:
+    """``favorite``: the original's mark, which the copy gets too; None: not known."""
     item = workshop_id(folder)
     if not item:
         raise ValueError("This is not a Workshop wallpaper folder.")
@@ -130,4 +133,4 @@ def copy_to_reserve(folder, reserve, *, ugc=None, on_progress=None, cancelled=la
         raise FileExistsError("This wallpaper is already in the reserve or current wallpapers. Scan again.")
     target = file_copy.copy_to_reserve(folder, reserve, on_progress=on_progress, cancelled=cancelled)
     known.add(item)
-    return target
+    return carry_over(favorite, target, store)

@@ -422,6 +422,21 @@ def test_failed_read_keeps_the_list():
         assert c.reads == [False], "said once, with the new list in place"
 
 
+def test_a_forced_read_is_not_lost_in_one_that_will_not_be_made():
+    """A page may wait for the end of the read it forced."""
+    with Case("forced", listed=["1"]) as c:
+        look, asked = c.service._look, []
+        def slow():
+            if c.service._read_asked is None and not asked and threading.current_thread() is c.service._thread:
+                asked.append(True)
+                c.service.refresh(force=True)       # between the ask below and its "read a moment ago"
+            return look()
+        with patch.object(c.service, "_look", slow):
+            c.service.refresh()
+            wait_for(lambda: c.reads)
+        assert asked and c.steam.connects == 1
+
+
 def test_the_list_is_dated_before_its_first_page():
     with Case("dated", listed=["1"]) as c:
         asked = []

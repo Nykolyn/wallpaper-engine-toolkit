@@ -18,7 +18,7 @@ the current folder filter. A completed check with no matches shows **0**.
 The check starts automatically when the application window opens. It lists
 downloaded Workshop folders with `project.json`, then asks Steam for item
 details in batches of up to 200. Cached answers are reused for at most one
-day; **Check again** forces a fresh check. No Steam Web API key is needed.
+day; **Check again** forces a fresh check, and reads your favorites from Steam. No Steam Web API key is needed.
 Disk and network work runs off the window's thread; local metadata and sizes
 are read only for matches, and previews are loaded only for visible rows.
 
@@ -36,7 +36,7 @@ Workshop record to remain usable.
 
 | Column | Meaning |
 |---|---|
-| FOLDER | Local preview, wallpaper title and Workshop folder ID. Hover for its full path. |
+| FOLDER | Local preview, the [favorite's](#favorites) heart, wallpaper title and Workshop folder ID. Hover for its full path. |
 | AUTHOR | The author's last known name from the shared Steam cache, or — when unknown. |
 | TYPE | Type from the local `project.json`. |
 | SIZE | Total size of the folder's files, including its preview. |
@@ -86,12 +86,30 @@ first. A matching destination name is an error; nothing is overwritten.
   source fails after copying, the verified reserve copy is kept and the error
   reports its path.
 
+The wallpaper's [favorite](#favorites) goes with it.
+
 Only one Cleaner action runs at a time. Rotation and Cleaner actions wait
 for each other, so the Rotator cannot take a wallpaper while it is moving.
 Successful actions remove the row and decrease the sidebar count.
 The sidebar badge is hidden when no unavailable wallpapers remain.
 
 Steam result meanings: [Steamworks EResult documentation](https://partner.steamgames.com/doc/api/steam_api#EResult).
+
+## Favorites
+
+In both tabs the heart beside a title says whether the wallpaper is a favorite. A
+click on it, or Ctrl+D on the current row, changes that and never opens the folder;
+the small heart in the column's title sorts by it. The favorites are Steam's, as in
+[To reserve](reserve.md#favorites). Steam cannot store a change for an item it no
+longer has, so for those the Toolkit keeps the change itself.
+
+**Move to reserve gives the copy the favorite the wallpaper has** when the move
+starts. It is written once the wallpaper is in the reserve; one that is put back
+carries nothing, and Steam's own favorites are not changed. If Steam's list was
+never read, it is read before anything moves (the status line says *Reading Steam's
+favorites…*). If a favorite is not known or cannot be written, the wallpaper is
+moved all the same, and the result and the log say that *its favorite was not
+carried over*.
 
 ## Outside playlists
 
@@ -109,7 +127,7 @@ Ids a folder still remembers after you unsubscribed are not listed: there is
 nothing on disk to remove. The reserve and `myprojects` are not scanned.
 
 The check is local — no Steam call — and runs the first time the tab is shown,
-then on **Check again**.
+then on **Check again**, which also reads your favorites from Steam.
 
 **Folder** offers Wallpaper Engine's folders and **All wallpapers** (every
 subscribed one). Your choice is remembered. Until you choose, and when the

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .favorites import FavoritesStore, Kept, carry_over
 from .file_copy import copy_to_reserve, destination_info, manifest, reserve_check, reserve_target
 from .library import find_workshop_content
 from .review import we_folders
@@ -98,7 +99,7 @@ def scan(*, config_path=None, workshop=None, cache_path=None, refresh=False,
 class Staged:
     """A wallpaper ready for the reserve, waiting for Steam to drop it."""
     source: Path
-    target: Path
+    target: Path | Kept         # Kept: copied there already, with its favorite
     held: Path | None = None    # renamed out of the Workshop folder; None: copied
 
 
@@ -109,7 +110,7 @@ def _volume(path) -> int | None:
         return None
 
 
-def _stage(folder, reserve) -> Staged:
+def _stage(folder, reserve, favorite, store) -> Staged:
     """Take one wallpaper out of the Workshop folder, ready for the reserve.
 
     On the reserve's own volume the folder is renamed beside the reserve: no
@@ -121,7 +122,7 @@ def _stage(folder, reserve) -> Staged:
         raise ValueError("This is not a Workshop wallpaper folder.")
     here = _volume(source)
     if here is None or not reserve or not reserve.strip() or _volume(Path(reserve).resolve()) != here:
-        return Staged(source, Path(copy_to_reserve(folder, reserve)))
+        return Staged(source, carry_over(favorite, copy_to_reserve(folder, reserve), store))
     source, root, _ = reserve_check(folder, reserve)
     target = reserve_target(source, root)
     # Outside the reserve, so a library scan never sees it before Steam lets go.
@@ -135,16 +136,17 @@ def _stage(folder, reserve) -> Staged:
     return Staged(source, target, holder / source.name)
 
 
-def _finish(staged: Staged, dropped, recycle) -> str | Exception:
+def _finish(staged: Staged, dropped, recycle, favorite, store) -> Kept | Exception:
     """Publish what Steam let go of; put back, or keep, what it did not."""
     if staged.held is None:
         try:
             delete_wallpaper(staged.source, unsubscribe=agreed(dropped), recycle=recycle,
                              permanent=False)
         except Exception as err:  # noqa: BLE001 — reported on the row
-            return OSError(f"The verified copy is kept at {staged.target}, but removing the "
+            note = f" ({staged.target.note})" if staged.target.note else ""
+            return OSError(f"The verified copy is kept at {staged.target}{note}, but removing the "
                            f"Workshop source failed: {err}")
-        return str(staged.target)
+        return staged.target
     try:
         let_go = agreed(dropped)(workshop_id(staged.source))
         why = "Steam still lists it as subscribed"
@@ -160,25 +162,29 @@ def _finish(staged: Staged, dropped, recycle) -> str | Exception:
         staged.held.parent.rmdir()
     except OSError:
         pass
-    return str(staged.target) if let_go else OSError(f"{why}; the folder was put back.")
+    return (carry_over(favorite, staged.target, store) if let_go
+            else OSError(f"{why}; the folder was put back."))
 
 
 def move_many(folders, reserve, *, unsubscribe_many=_unsubscribe_many, recycle=_recycle,
-              on_progress=None) -> list[str | Exception]:
+              on_progress=None, favorites: dict[str, bool | None] | None = None,
+              store: FavoritesStore | None = None) -> list[Kept | Exception]:
     """Move a selection to the reserve: stage every folder, ask Steam to drop
     them all in one session, then publish. One reserve path or exception per
-    folder, in order."""
+    folder, in order. ``favorites``: each folder's mark, which goes with it."""
+    marks = [(favorites or {}).get(folder) for folder in folders]
     staged: list[Staged | Exception] = []
-    for folder in folders:
+    for folder, mark in zip(folders, marks):
         try:
-            staged.append(_stage(folder, reserve))
+            staged.append(_stage(folder, reserve, mark, store))
         except Exception as err:  # noqa: BLE001 — reported on the row
             staged.append(err)
         if on_progress:
             on_progress(len(staged), len(folders))
     dropped = drop_subscriptions((workshop_id(s.source) for s in staged if isinstance(s, Staged)),
                                  unsubscribe_many)
-    return [s if isinstance(s, Exception) else _finish(s, dropped, recycle) for s in staged]
+    return [s if isinstance(s, Exception) else _finish(s, dropped, recycle, mark, store)
+            for s, mark in zip(staged, marks)]
 
 
 def move_to_reserve(folder: str, reserve: str, **options) -> str:

@@ -1823,6 +1823,7 @@ class Table(QTableView):
         # keys whose still came from a GIF: the only ones whose copies are asked for
         self._animatable: set[str] = set()
         self._players: dict[str, QMovie] = {}
+        self._still = False
         self._frames: dict[tuple[str, str], QPixmap] = {}    # (key, size) → frame tile
         self._frame_images: dict[str, QPixmap] = {}         # key → the frame playing
         self._pixmaps: OrderedDict[str, QPixmap | None] = OrderedDict()
@@ -2142,7 +2143,7 @@ class Table(QTableView):
 
     def _animates(self) -> bool:
         window = self.window()
-        return (animations.ENABLED and self.isEnabled() and self.isVisible()
+        return (animations.ENABLED and not self._still and self.isEnabled() and self.isVisible()
                 and not (window is not None and window.isMinimized()))
 
     def _play_visible(self) -> None:
@@ -2164,6 +2165,12 @@ class Table(QTableView):
         for key in wanted:
             if key not in self._players:
                 self._start_player(key)
+
+    def hold_still(self, still: bool) -> None:
+        """Play no previews while the page's own work needs the disk; the rows stay usable."""
+        if still != self._still:
+            self._still = still
+            self._play_visible()
 
     def stop_players(self) -> None:
         for key in list(self._players):

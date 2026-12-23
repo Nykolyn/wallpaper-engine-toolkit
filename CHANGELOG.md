@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Wallpaper Engine shows the same favorites, and in the Toolkit's own file for a
   local copy. **Favorites** beside the filter shows only them, the small heart
   in the title sorts by them, and a change Steam refuses goes back and says why.
+  Cleaner and To reserve have the hearts too.
+- **A wallpaper keeps its favorite when it moves to the reserve.** The copy To
+  reserve makes, and the wallpaper Cleaner's **Move to reserve** moves, is a
+  favorite if the Workshop one was. Steam's favorites are not changed. One whose
+  favorite could not be read or written is moved all the same, and the result says so.
 - **A rotation brings a share of favorites and of wallpapers with a
   Multiplier.** At least 10 % of each batch is drawn from favorites with quota
   and 10 % from wallpapers with a Multiplier above 1. **Split of the batch**, in

@@ -27,8 +27,13 @@ prevent copying. The footer shows the total size and the size of the selection.
 - **Copy selected** copies checked rows; **Select all**, Ctrl+A and Space work as
   in the other tables.
 - The **+** on a row copies that wallpaper. Clicking its title opens its folder.
-- **Refresh** checks subscriptions, the reserve and current wallpapers again.
-- **Stop** interrupts scanning or copying. Completed copies remain in the reserve,
+- The **heart** beside a title says whether the wallpaper is a
+  [favorite](#favorites). A click on it, or Ctrl+D on the current row, changes
+  that and never checks the row; the small heart in the column's title sorts by it.
+- **Refresh** checks subscriptions, the reserve and current wallpapers again, and
+  reads your favorites from Steam.
+- **Stop** interrupts scanning or copying, and the wait for Steam's favorites.
+  Completed copies remain in the reserve,
   and unfinished rows remain in the list.
 
 Copying preserves the Workshop originals and subscriptions. Progress shows the
@@ -40,6 +45,24 @@ reserve, checked against the source file list and sizes, then published without
 replacing an existing folder. Failed or cancelled copies are cleaned up; any
 cleanup failure reports the location.
 Failed rows keep their error message for retry.
+
+## Favorites
+
+The hearts here are Steam's own favorites, the ones Wallpaper Engine shows. **A copy
+gets the favorite its original has**: the heart shown when the copying starts, a
+click still being saved included. From then on the two are separate: the copy's is
+kept by the Toolkit, as in the [Rotator](rotator.md#favorites), and changing one
+leaves the other alone. A wallpaper that is not a favorite gives a copy that is not
+one, even if an older copy of that name was. The hearts can be clicked during a
+copy; that changes Steam's favorite, not the copy being made.
+
+If Steam's list was never read, it is read first (*Reading Steam's favorites…*,
+about half a minute), and the copying starts after it. If it cannot be read, or the
+Toolkit's favorites file cannot be read or written, the wallpaper is copied all the
+same and the result says that *its favorite was not carried over*, or for several
+how many are without their favorite; the log names them. Set those in the Rotator.
+
+## While it copies
 
 Rotator and Cleaner cannot change the reserve during a copy. Reserve settings
 are read-only until that job finishes. The utility has no scheduling, rotation,

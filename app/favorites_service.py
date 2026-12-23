@@ -194,8 +194,7 @@ class FavoritesService(QObject):
                     if self._stopped() and not self._clicks:
                         return
                     force, self._read_asked = self._read_asked, None
-                    self._reading = force is not None
-                    if not (self._reading or self._clicks or self._look_asked):
+                    if force is None and not (self._clicks or self._look_asked):
                         idle = not self._wake.wait(
                             None if self._ugc is None else max(0.0, self._close_at - time.monotonic()))
                 if force is not None:
@@ -281,8 +280,13 @@ class FavoritesService(QObject):
             if self._look():            # the other process may have read it just now
                 self._tell()
             started = self._clock()
-            if force or not (_within(self._latest.read_at, started, self.MAX_AGE)
-                             or _within(self._failed_at, started, self.RETRY_AFTER)):
+            fresh = (_within(self._latest.read_at, started, self.MAX_AGE)
+                     or _within(self._failed_at, started, self.RETRY_AFTER))
+            with self._wake:            # one forced meanwhile is this one, or it would go unanswered
+                self._reading = force or bool(self._read_asked) or not fresh
+                if self._reading:
+                    self._read_asked = None
+            if self._reading:
                 if self._latest.problem:
                     raise OSError(self._latest.problem)     # there is nowhere to keep the list
                 self._disconnect()      # there is one connection at a time

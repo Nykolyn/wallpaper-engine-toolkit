@@ -9,23 +9,25 @@ from PySide6.QtWidgets import QStackedLayout, QVBoxLayout
 
 from .. import theme
 from ..engines import reserve as engine
+from ..engines.favorites import NOT_CARRIED
 from ..engines.rotator.config import Config
 from ..services import begin
 from ..ui.kit import (
-    AccentButton, ButtonsCell, Callout, Cell, CellButton, Checkbox, CheckCell, Column,
+    AccentButton, ButtonsCell, Callout, CellButton, Checkbox, CheckCell, Column,
     Elided, EmptyState, GlassPanel, NavState, ProgressBar, SecondaryButton, Table,
-    TableBar, TableFooter, TableModel, format as fmt,
+    TableBar, TableFooter, format as fmt,
 )
 from .base import Page
+from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites
 from .folder_actions import open_in_explorer
 from .tracker import _Offload
 
 
-class ReserveModel(TableModel):
+class ReserveModel(FavoritesModel):
     def __init__(self, page):
         self.page = page
         super().__init__((Column("", 32, sortable=False),
-                          Column("Wallpaper", thumb="rowxs", min_width=220),
+                          Column("Wallpaper", thumb="rowxs", min_width=theme.WALLPAPER_NAME_MIN, mark=True),
                           Column("Author", 180), Column("Type", 95),
                           Column("Size", 115, mono=True, align="right"),
                           Column("", 44, sortable=False)), parent=page)
@@ -35,7 +37,7 @@ class ReserveModel(TableModel):
         if column == 0:
             return CheckCell(row.folder in self.page.selected, enabled)
         if column == 1:
-            return Cell(row.title, strong=True, sub=row.note or Path(row.folder).name)
+            return self.mark_cell(row, row.title, strong=True, sub=row.note or Path(row.folder).name)
         if column == 2:
             return row.author or fmt.DASH
         if column == 3:
@@ -62,10 +64,11 @@ class ReservePage(Page):
     FIXTURES = ("found", "empty", "checking", "copying", "failed")
     _open_failed = Signal(str)
 
-    def __init__(self, settings, services=None, config=None, parent=None):
+    def __init__(self, settings, services=None, config=None, parent=None, *, favorites=None):
         super().__init__(parent)
         self.settings, self.services = settings, services
         self.config = config if config is not None else Config(source="", destination="")
+        self.favorites = FavoriteMarks(favorites, self)
         self._offload = _Offload(self)
         self._cancel = threading.Event()
         self.scanning = self.acting = self._started = False
@@ -120,6 +123,7 @@ class ReservePage(Page):
         self.table = Table()
         self.table.setAccessibleName("Subscribed wallpapers missing from the reserve and current wallpapers")
         self.table.setModel(self.model)
+        self.favorites.attach(self.model, self.table)
         self.table.clicked.connect(self._open)
         self.table.activated.connect(self._open)
         self.table.action_clicked.connect(self._action)
@@ -140,12 +144,13 @@ class ReservePage(Page):
 
     def make_header_actions(self):
         self.refresh = SecondaryButton("Refresh", icon="refresh")
-        self.refresh.clicked.connect(self.check)
+        self.refresh.clicked.connect(lambda: self.check() and self.favorites.refresh())
         self.stop = SecondaryButton("Stop", icon="stop")
         self.stop.clicked.connect(self._stop)
         return [self.stop, self.refresh]
 
     def on_shown(self):
+        self.favorites.shown()
         if (self._fixture is None and getattr(self.window(), "_start", True)
                 and (not self._started or self._scanned_folders != (self.config.source, self.config.destination))):
             self.check()
@@ -205,6 +210,7 @@ class ReservePage(Page):
         else:
             self._scanned_folders = (self.config.source, self.config.destination)
             self._rows = result.rows
+            self.model.release()
             self.model.set_rows(self._rows)
             self.selected.intersection_update(r.folder for r in self._rows)
             words = result.warning
@@ -225,7 +231,7 @@ class ReservePage(Page):
         size = sum(r.size or 0 for r in rows)
         selected_size = sum(r.size or 0 for r in rows if r.folder in self.selected)
         busy = self.scanning or self.acting
-        self.table.setEnabled(not busy)
+        self.table.hold_still(busy)         # its hearts stay in use
         enabled = not busy
         can_copy = self._can_copy()
         self.destination.set_text(f"Reserve: {self.config.source or 'Choose a folder in Settings'}")
@@ -296,6 +302,8 @@ class ReservePage(Page):
 
     def _stop(self):
         self._cancel.set()
+        if self.favorites.stop_waiting():
+            self._acted(([], True, 0, 0))
         self._render()
 
     def _process(self, items):
@@ -313,11 +321,12 @@ class ReservePage(Page):
         self._run = begin(self.key, f"Copying {fmt.counted(len(items), 'wallpaper')} to reserve",
                           activity="reserve_copy")
         self.progress.set_state("indeterminate")
-        self.current.set_text("Checking the reserve and current wallpapers before copying…")
+        self.current.set_text(READING)
+        self._run.update(READING)
         self.progress.set_caption("Preparing…")
         self._render()
 
-        def work():
+        def work(favorites):
             kept = engine.reserve_ids(reserve, current=current, cancelled=self._cancel.is_set)
             results, copied, total = [], 0, sum(r.size for r in items)
             for item in items:
@@ -331,6 +340,7 @@ class ReservePage(Page):
                                           total + size - item.size)
                 try:
                     result = engine.copy_to_reserve(item.folder, reserve, kept=kept,
+                                                    favorite=favorites[item.folder],
                                                     on_progress=progress, cancelled=self._cancel.is_set)
                     copied += actual
                     total += actual - item.size
@@ -342,7 +352,12 @@ class ReservePage(Page):
                 self._report_progress("copy", item.title, len(results), len(items), copied, total)
             return results, self._cancel.is_set(), copied, total
 
-        self._offload.run(work, self._acted)
+        def start(favorites):
+            self.current.set_text("Checking the reserve and current wallpapers before copying…")
+            self._run.update("Preparing…")
+            self._offload.run(lambda: work(favorites), self._acted)
+
+        self.favorites.when_known([item.folder for item in items], start)
         return True
 
     def _copying_progress(self, title, done, count, size, total):
@@ -361,12 +376,13 @@ class ReservePage(Page):
         self._progress_timer.stop()
         self._flush_progress()
         self.acting = False
+        self.favorites.written()
         if isinstance(outcome, Exception):
             self._run.finish("stopped" if isinstance(outcome, InterruptedError) else "failed", str(outcome))
             self._say("warn" if isinstance(outcome, InterruptedError) else "danger", str(outcome))
         else:
             results, stopped, copied, total = outcome
-            succeeded, failed = set(), 0
+            succeeded, failed, bare = set(), 0, 0
             for item, result in results:
                 if isinstance(result, Exception):
                     item.note = str(result)
@@ -374,17 +390,23 @@ class ReservePage(Page):
                     self._run.log("error", f"{item.title}: {result}")
                 else:
                     succeeded.add(item.folder)
-                    self._run.log("info", f"Copied {item.title} to {result}")
+                    note = getattr(result, "note", "")
+                    bare += bool(note)
+                    self._run.log("warn" if note else "info",
+                                  f"Copied {item.title} to {result}" + (f"; {note}" if note else ""))
             self._rows = [r for r in self._rows if r.folder not in succeeded]
             self.model.set_rows(self._rows)
             self.selected.difference_update(succeeded)
-            words = (f"{len(succeeded)} wallpapers copied to reserve · {fmt.size(copied)}."
+            words = (f"{fmt.counted(len(succeeded), 'wallpaper')} copied to reserve · {fmt.size(copied)}"
+                     + (f"; {NOT_CARRIED}." if bare and len(succeeded) == 1 else
+                        f". {fmt.count(bare)} without their favorite; see the To reserve log." if bare else ".")
                      + (f" {failed} failed; see the row for details." if failed else "")
                      + (" Stopped; remaining wallpapers are kept in the list." if stopped else ""))
-            result = "stopped" if stopped else "problems" if failed and succeeded else "failed" if failed else "clean"
+            result = ("stopped" if stopped else "failed" if failed and not succeeded else
+                      "problems" if failed or bare else "clean")
             self._run.update(done=copied, total=total)
             self._run.finish(result, words)
-            self._say("warn" if stopped or failed else "ok", words)
+            self._say("warn" if stopped or failed or bare else "ok", words)
         self._run = None
         self._render()
 
@@ -421,6 +443,7 @@ class ReservePage(Page):
                           ("Rain on the window", "Mira", "video", 1_200_000_000)), 1)] if state != "empty" else []
         if state == "found":
             self.selected.add(self._rows[0].folder)
+        self.favorites.use(FixtureFavorites(row.folder for row in self._rows[::2]))
         self.model.set_rows(self._rows)
         self.problem.setVisible(state == "failed")
         if state == "failed":
