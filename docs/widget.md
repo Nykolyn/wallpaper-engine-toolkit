@@ -1,6 +1,6 @@
 # Widget
 
-Open **Utilities > Widget** (Ctrl+7) and turn on **Show widgets**. The widget
+Open **Tools > Widget** (Ctrl+7) and turn on **Show widgets**. The widget
 starts the background tracker if needed and keeps working with the main
 Toolkit window closed. Hiding widgets leaves the tracker counting. The tray
 also offers **Show widgets / Hide widgets** and **Widget…** to open the controls.

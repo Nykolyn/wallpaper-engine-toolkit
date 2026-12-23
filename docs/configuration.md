@@ -146,6 +146,16 @@ what changed. A cache: deleted, it is built again, which on a hard disk takes
 minutes the first time. It is a file of its own so that `library.json`, which
 Review has read since 1.x, never changes shape.
 
+## The favorites file
+
+**`favorites.sqlite`** holds the favorites of local copies, by folder name (without
+`[protected]`); Steam's list as it was last read whole, and when; and the marks of
+Workshop items Steam no longer has. The window and the tray both use it, and each
+notices the other's changes. One that cannot be read is left as it is and
+[said](troubleshooting.md#the-favorites-cannot-be-read). Only Steam's list can be
+read again: the rest is nowhere else. See
+[the decision](decisions/2026-12-23-favorites-steam-and-local.md).
+
 ## Folder settings
 
 What is set once is set on the [Settings](settings.md) page; what belongs to

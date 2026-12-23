@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- Python is `.venv/Scripts/python.exe`; tests run as `<python> tests/test_x.py` from the worktree and print no failure. `run_app.py --selfcheck` checks the imports.
+- Python is the project's `.venv\Scripts\python.exe`; tests run as `<python> tests/test_x.py` from the worktree and print no failure. `run_app.py --selfcheck` checks the imports.
 - Never build: `build.cmd` is not part of this work.
 - No Steam, SQLite or disk work on the GUI thread; no parentless kit widget; colours, sizes and durations are tokens in `app/theme.py` / `app/animations.py`.
 - Tests and fixtures: `WALLPAPER_TOOLKIT_DATA` set to a temporary folder, fake Steam, made-up names. No test contacts Steam.

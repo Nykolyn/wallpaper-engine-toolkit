@@ -65,7 +65,9 @@ edited in place, with the pull request added to `source`.
 | 2026-12-11 | [Read both Wallpaper Engine layouts, the 2.8 one and the 2.9 one](2026-12-11-wallpaper-engine-2-9-layouts.md) | engine, tracker |
 | 2026-12-20 | [Saved timers from before the boot are removed at logon](2026-12-20-stale-saved-timers.md) | engine, tracker |
 | 2026-12-23 | [The favorite's heart keeps 3:1 on every ground, over the mock-up's exact tones](2026-12-23-heart-contrast.md) | ui |
-| 2026-12-23 | [Copies made earlier of Steam favorites get their heart once](2026-12-23-hearts-for-old-copies.md) | data, rotator |
+| 2026-12-23 | [A Workshop wallpaper's favorite is Steam's; every copy has its own](2026-12-23-favorites-steam-and-local.md) | data, steam, rotator |
+| 2026-12-23 | [A batch keeps guaranteed shares for favorites and for a Multiplier above 1](2026-12-23-batch-shares.md) | rotator |
+| 2026-12-23 | [The desktop widget's glass is lit, and its light moves while the wallpaper plays](2026-12-23-living-widget-glass.md) | ui |
 
 Longer design write-ups that led to some of these are in
 [`superpowers/specs`](../superpowers/specs/) and their build plans in

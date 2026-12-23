@@ -367,6 +367,8 @@ everything else. (Until 3.0.0 a source run kept them apart, in
   which were duplicates, how many came back, what failed.
 - `data/multipliers.json` — permanent multipliers, an optional cycle
   baseline and the quota entries for successful retries of older runs.
+- `data/favorites.sqlite` — the [favorites](#favorites), shared with the other
+  pages and the tray; a run only reads it.
 - `data/run_meta.json` and `data/logs/rotator/run-<id>.log` — see
   [below](#what-a-run-leaves-behind).
 - `data/library_meta.json` — the tables' cache: each folder's title, type,

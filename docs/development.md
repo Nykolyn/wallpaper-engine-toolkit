@@ -94,6 +94,8 @@ window that draws the design system from the app's own code, and a picture of
 the real window in a made-up state (see [Look and feel](#look-and-feel) and
 [Snapshots](#snapshots)). `tools/tray_preview.py` draws the tray's icon, menu
 and balloon copy the same way (`--grab icons|menu|notes <png>`).
+`tools/favorite_check.py <workshop id>` is the one tool that writes to the real
+Steam account: it changes one favorite, reads it back and puts it back.
 
 **The tray process stays light.** It runs all day at below-normal CPU and low
 disk priority, so `tracker_tray`, `tray_icon`, `tray_menu` and `tray_words`
@@ -664,11 +666,14 @@ release job to download them. Published release assets are retained separately.
 | `test_folder_actions.py` | Delete: the Recycle Bin, or erased when set to permanently (read-only files too), a Workshop item unsubscribed first and nothing deleted when Steam will not; the question and the toasts; the Tracker's and the Rotator's rows (Delete on a worker, refused while a rotation runs, a click opening the folder once); `#` undoing a sort; square thumbs filled; a GIF preview playing on screen only; the window opening on its LoadingCover with no other window shown |
 | `test_startup.py` | a plain start of the window and of the tray with `gui_guard` on before `app.settings` is imported and Steam made up on a guarded folder that answers late: no GUI-thread call on its disk, the fields empty meanwhile, then filled in (a chosen one left alone), the Rotator's defaults saved then, the Tracker's config.json found; Steam's favorites asked for once, a moment later |
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
+| `test_favorites.py` | the favorites file: a copy and its Workshop item apart, a mark that follows a move and a `[protected]` rename, two processes writing at once, a click during a read, an older read, items Steam no longer has, a file that cannot be read left as it is, a job's marks and a file in use, the old copies marked once |
+| `test_steam_favorites.py` | favorites through a made-up `steam_api64.dll`: reading page by page, letting go between groups, a list that changes meanwhile, a short read an error, a change accepted, refused, unanswered or of an item that is gone |
 | `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word and says which request it answers, a job and a read taking turns with the real connection's lock, and stopping in the middle |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
 | `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |
 | `test_rotator_engine.py` | the steps and their order in a run, with and without the playlist, stopped after the return (folders and Wallpaper Engine's files read back) and after the move; retrying failures by step, one that still fails, one put right by hand, one from before the side file; the side file's round trip and tolerance; estimates; Rebuild playlist now; every history read back by 2.1.1's loader; a history, config or side file that does not read never saved over; library index v2 incremental, resumed, carried across, tolerant, measured, named, on its worker |
+| `test_batch_shares.py` | the shares of a batch: 0 and bad values in `config.json`; what a split comes to; runs on folders made here that bring at least the shares, a shortage, a wallpaper that is both, `[protected]` ones, a new cycle, and favorites that cannot be read; no wallpaper twice |
 | `test_rotator_history.py` | the history's snapshots, and a missing or unreadable one put back, and the Rotator page saying so |
 | `test_autostart.py` | the command line, the task XML, and the rename migration |
 | `test_theme.py` | every token parses, text stays legible on glass, fonts, shadows, the stylesheet fills in and ticks its check boxes |
@@ -941,11 +946,12 @@ spinners.
   costs 0.2–0.3 ms on average in Compact. In Expanded it grows with every favorite's row, whose
   whole width moves, Pause and Next with it (they are prepared pictures too): a mean
   of 0.35 ms for one, 0.65 for two, 0.95 for three, whose p95 is 1.04 (Rectangles) to
-  1.12 ms (Rings). The budget is 1 ms, so a fourth is over it. These figures leave out
+  1.16 ms (Rings). The budget is 1 ms, so a fourth is over it. These figures leave out
   handing the picture to Windows. On a real desktop (150 %, 2026-12-23, one widget in a
-  process) Rectangles in Compact took 2.9 % of one core, Rings 2.5 %, Expanded with two
-  rows 2.5 %, and the same Expanded with animations off 1.3 %: the light itself is about
-  1.2–1.6 % of one core.
+  process) the process took 1.4–2.9 % of one core with the light moving and 0.9–1.3 %
+  with animations off, so the light itself costs roughly 0.5–1.9 %. The figures for each
+  view, and why this animation is allowed, are in
+  [the decision](decisions/2026-12-23-living-widget-glass.md).
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).

@@ -1,6 +1,6 @@
 # Favorites, and shares of a rotation's batch — design
 
-**Status.** Draft. Chosen by the owner for the tables: the lit row (variant C);
+**Status.** Built, 2026-12-23. Chosen by the owner for the tables: the lit row (variant C);
 for the shares: the split of the batch (variant B); for the widgets: the lit
 glass (variant C) with a living gradient, movement **Tide**, strength **Clear**.
 
@@ -165,8 +165,11 @@ the counts; `history.json` keeps its shape.
   prepared images under the lens's mask about 12 times a second and does not
   repaint the widget. Measured offscreen at 150 %, without the cost of handing the
   picture to Windows: 0.4–0.6 ms a tick (0.5–0.8 % of one core), against 2.2–3.7 ms
-  (2.6–4.4 %) for painting today's widget in full. The rule it lives by, *nothing
-  runs Python per frame*, gets this exception in a decision note of its own.
+  (2.6–4.4 %) for painting today's widget in full. As built: 0.2–0.95 ms a tick
+  offscreen, and on a real desktop 1.4–2.9 % of one core for a widget's process with
+  the light moving, 0.9–1.3 % without. The rule it lives by, *nothing runs Python per
+  frame*, gets this exception in
+  [a decision note of its own](../../decisions/2026-12-23-living-widget-glass.md).
 - The Steam connection is one at a time, shared with subscribing.
 - The tables are already wider than their panel, so the mark must be visible
   without scrolling sideways. A click on a row opens its folder, so the mark
@@ -185,7 +188,7 @@ the counts; `history.json` keeps its shape.
 3. *A Wallpaper Engine folder called Favorites* — would hold local wallpapers
    too, but Wallpaper Engine has to be closed to write it.
 
-## Calls made here (correct them)
+## Calls made here, and how they were settled
 
 - The percentage is of the batch, not of all favorites (which would be 477
   today).
@@ -194,7 +197,23 @@ the counts; `history.json` keeps its shape.
   have about 5 400 appearances left, 270 runs at 20 a run.
 - A favorite respects its quota like any wallpaper; at the present numbers the
   share never runs dry inside a cycle.
-- Writing to Steam has not been tried. The first step of the build tries one
-  item and puts it back, with the owner's OK.
+- Writing to Steam had not been tried. It was, with the owner's yes: one item was
+  added, read back and removed, each change taken in about 0.3 s, and the list
+  ended as it began.
 - "Copies made before this feature" get their hearts from Steam once; the owner
   said yes.
+- The Multiplier share is sized during the run, from what is left once the
+  favorites are drawn. Before it the page can only promise a floor ("at least").
+- A copy that is not a favorite does not clear the mark of a folder of the same
+  name among the current wallpapers: losing a local favorite is worse than a stale
+  one.
+- The tray asks for Steam's list a minute after it starts and then every hour, only
+  while a widget is shown. A list less than a day old is left alone; Steam is often
+  not up yet a minute after logon.
+- The mark keeps 3:1 against its ground, so four tones differ from the approved
+  picture ([decision](../../decisions/2026-12-23-heart-contrast.md)).
+
+The decisions that came of this:
+[where a favorite lives](../../decisions/2026-12-23-favorites-steam-and-local.md),
+[the shares of a batch](../../decisions/2026-12-23-batch-shares.md) and
+[the living glass](../../decisions/2026-12-23-living-widget-glass.md).
