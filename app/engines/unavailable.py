@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .favorites import FavoritesStore, Kept, carry_over
+from .favorites import CarriedMarks, FavoritesStore, Kept
 from .file_copy import copy_to_reserve, destination_info, manifest, reserve_check, reserve_target
 from .library import find_workshop_content
 from .review import we_folders
@@ -99,7 +99,7 @@ def scan(*, config_path=None, workshop=None, cache_path=None, refresh=False,
 class Staged:
     """A wallpaper ready for the reserve, waiting for Steam to drop it."""
     source: Path
-    target: Path | Kept         # Kept: copied there already, with its favorite
+    target: Path
     held: Path | None = None    # renamed out of the Workshop folder; None: copied
 
 
@@ -110,7 +110,7 @@ def _volume(path) -> int | None:
         return None
 
 
-def _stage(folder, reserve, favorite, store) -> Staged:
+def _stage(folder, reserve) -> Staged:
     """Take one wallpaper out of the Workshop folder, ready for the reserve.
 
     On the reserve's own volume the folder is renamed beside the reserve: no
@@ -122,7 +122,7 @@ def _stage(folder, reserve, favorite, store) -> Staged:
         raise ValueError("This is not a Workshop wallpaper folder.")
     here = _volume(source)
     if here is None or not reserve or not reserve.strip() or _volume(Path(reserve).resolve()) != here:
-        return Staged(source, carry_over(favorite, copy_to_reserve(folder, reserve), store))
+        return Staged(source, Path(copy_to_reserve(folder, reserve)))
     source, root, _ = reserve_check(folder, reserve)
     target = reserve_target(source, root)
     # Outside the reserve, so a library scan never sees it before Steam lets go.
@@ -136,17 +136,16 @@ def _stage(folder, reserve, favorite, store) -> Staged:
     return Staged(source, target, holder / source.name)
 
 
-def _finish(staged: Staged, dropped, recycle, favorite, store) -> Kept | Exception:
+def _finish(staged: Staged, dropped, recycle) -> str | Exception:
     """Publish what Steam let go of; put back, or keep, what it did not."""
     if staged.held is None:
         try:
             delete_wallpaper(staged.source, unsubscribe=agreed(dropped), recycle=recycle,
                              permanent=False)
         except Exception as err:  # noqa: BLE001 — reported on the row
-            note = f" ({staged.target.note})" if staged.target.note else ""
-            return OSError(f"The verified copy is kept at {staged.target}{note}, but removing the "
+            return OSError(f"The verified copy is kept at {staged.target}, but removing the "
                            f"Workshop source failed: {err}")
-        return staged.target
+        return str(staged.target)
     try:
         let_go = agreed(dropped)(workshop_id(staged.source))
         why = "Steam still lists it as subscribed"
@@ -162,29 +161,46 @@ def _finish(staged: Staged, dropped, recycle, favorite, store) -> Kept | Excepti
         staged.held.parent.rmdir()
     except OSError:
         pass
-    return (carry_over(favorite, staged.target, store) if let_go
-            else OSError(f"{why}; the folder was put back."))
+    return str(staged.target) if let_go else OSError(f"{why}; the folder was put back.")
 
 
 def move_many(folders, reserve, *, unsubscribe_many=_unsubscribe_many, recycle=_recycle,
               on_progress=None, favorites: dict[str, bool | None] | None = None,
-              store: FavoritesStore | None = None) -> list[Kept | Exception]:
+              current: str | None = None, store: FavoritesStore | None = None) -> list[Kept | Exception]:
     """Move a selection to the reserve: stage every folder, ask Steam to drop
     them all in one session, then publish. One reserve path or exception per
-    folder, in order. ``favorites``: each folder's mark, which goes with it."""
-    marks = [(favorites or {}).get(folder) for folder in folders]
+    folder, in order.
+
+    ``favorites`` is each folder's mark, which goes with it once every folder is
+    where it stays: a favorites file in use must not hold one up. ``current`` is the
+    current wallpapers folder, whose own marks are kept."""
+    favorites, marks = favorites or {}, CarriedMarks(current, store)
+    copies: dict[int, Kept] = {}
     staged: list[Staged | Exception] = []
-    for folder, mark in zip(folders, marks):
+    for folder in folders:
         try:
-            staged.append(_stage(folder, reserve, mark, store))
+            staged.append(_stage(folder, reserve))
         except Exception as err:  # noqa: BLE001 — reported on the row
             staged.append(err)
         if on_progress:
             on_progress(len(staged), len(folders))
+    for i, s in enumerate(staged):
+        if isinstance(s, Staged) and s.held is None:    # a copy, which stays whatever Steam says
+            copies[i] = marks.add(s.target, favorites.get(folders[i]))
+    marks.write(wait=False)
     dropped = drop_subscriptions((workshop_id(s.source) for s in staged if isinstance(s, Staged)),
                                  unsubscribe_many)
-    return [s if isinstance(s, Exception) else _finish(s, dropped, recycle, mark, store)
-            for s, mark in zip(staged, marks)]
+    results = [s if isinstance(s, Exception) else _finish(s, dropped, recycle) for s in staged]
+    for i, result in enumerate(results):
+        if isinstance(result, str) and i not in copies:
+            copies[i] = marks.add(result, favorites.get(folders[i]))
+    marks.write()
+    for i, kept in copies.items():
+        if isinstance(results[i], str):
+            results[i] = kept
+        elif kept.note:
+            results[i] = OSError(f"{results[i]} ({kept.note})")
+    return results
 
 
 def move_to_reserve(folder: str, reserve: str, **options) -> str:

@@ -223,9 +223,12 @@ file functions to raise there):
   page's side of the service: `attach(model, view)`, the button and its count,
   the words for an empty list, `settled` once a burst of changes is over, and
   `when_known(folders, start)` for a job that takes the marks along: it starts with
-  them at once, or after Steam's list if that was never read. The engines write them
-  with `favorites.carry_over` and return a `Kept`, a path with a `note`; the page
-  then asks the service to look (`written`).
+  them at once, or, if Steam's list was never read, once the read that answers its
+  own `refresh(force=True)` has ended (`reads_ended`). The job's worker hands them to
+  `engines/favorites.CarriedMarks`: `add` a copy, a `Kept` (a path with a `note`),
+  then `write`, in one transaction. With `wait=False` a file in use costs nothing and
+  the marks stay owed; the last `write` waits once and sets the notes, which
+  `carried_words` sums up. The page then asks the service to look (`written`).
   `FavoritesWatch`, one per window, polls every two seconds while one of its pages
   is on screen and the window is not minimised, and says a refusal, an unreadable
   file and a failed read: a toast if any page's Refresh asked for it
@@ -658,7 +661,7 @@ release job to download them. Published release assets are retained separately.
 | `test_folder_actions.py` | Delete: the Recycle Bin, or erased when set to permanently (read-only files too), a Workshop item unsubscribed first and nothing deleted when Steam will not; the question and the toasts; the Tracker's and the Rotator's rows (Delete on a worker, refused while a rotation runs, a click opening the folder once); `#` undoing a sort; square thumbs filled; a GIF preview playing on screen only; the window opening on its LoadingCover with no other window shown |
 | `test_startup.py` | a plain start of the window and of the tray with `gui_guard` on before `app.settings` is imported and Steam made up on a guarded folder that answers late: no GUI-thread call on its disk, the fields empty meanwhile, then filled in (a chosen one left alone), the Rotator's defaults saved then, the Tracker's config.json found; Steam's favorites asked for once, a moment later |
 | `test_tracker_feed.py` | a real Tracker on a made-up config.json and state file, every look on the feed's worker and no file call on the window's thread (`gui_guard.watch`); the window's copy of the files and a countdown reading it; a new cycle and a rebuild answered after their look; another config.json under a look; looks asked for while one runs; a failing look said once; the worker stopping with its owner |
-| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word, and stopping in the middle |
+| `test_favorites_service.py` | a fake Steam and a real store: a click shown at once and saved on the worker, the last of several clicks, a refusal, clicks during a read, another process's change, an unreadable file, a failed read, a forced read that always ends with a word and says which request it answers, a job and a read taking turns with the real connection's lock, and stopping in the middle |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
 | `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |

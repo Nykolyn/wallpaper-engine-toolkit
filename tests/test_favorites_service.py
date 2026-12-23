@@ -8,7 +8,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -24,6 +25,7 @@ HEAVY = [m for m in sys.modules if m.startswith(("app.ui", "app.pages", "PySide6
 
 from PySide6.QtCore import QCoreApplication                              # noqa: E402
 
+from app.engines import steam_ugc                                        # noqa: E402
 from app.engines.favorites import FavoritesStore                         # noqa: E402
 from app.engines.steam_ugc import PAGE_SIZE, FavoriteRefused, UgcError   # noqa: E402
 
@@ -435,6 +437,58 @@ def test_a_forced_read_is_not_lost_in_one_that_will_not_be_made():
             c.service.refresh()
             wait_for(lambda: c.reads)
         assert asked and c.steam.connects == 1
+
+
+def test_a_read_says_which_request_it_answers():
+    with Case("numbers", listed=["1"]) as c:
+        c.steam.go.clear()
+        first = c.service.refresh(force=True)
+        wait_for(c.steam.waiting.is_set)
+        assert c.service.refresh(force=True) == first, "it joins the read under way"
+        c.steam.go.set()
+        wait_for(lambda: not c.service._reading)
+        second = c.service.refresh(force=True)      # the first one's end has not been told yet
+        ended = []
+        c.service.read_done.connect(lambda: ended.append(c.service.reads_ended))
+        wait_for(lambda: len(ended) == 2)
+        assert ended == [first, second] and second == first + 1
+
+
+def test_in_steam():
+    with Case("insteam") as c:
+        assert c.service.in_steam(ONE) and not c.service.in_steam("X:/reserve/1")
+        c.steam.error = FavoriteRefused("1", 9)
+        c.service.toggle(ONE)
+        wait_for(lambda: not c.service.in_steam(ONE))
+        assert c.service.value(ONE) is True
+
+
+def test_a_job_and_a_read_take_turns_with_steam():
+    """The real connection and its lock, over a made-up library."""
+    lib = SimpleNamespace(SteamAPI_InitFlat=Mock(return_value=0), SteamAPI_Shutdown=Mock(),
+                          SteamAPI_SteamUGC_v020=Mock(return_value=1))
+    def page(_self, n):
+        time.sleep(0.005)
+        return [str(i) for i in range((n - 1) * PAGE_SIZE, n * PAGE_SIZE)], 80 * PAGE_SIZE
+    with patch.object(steam_ugc, "find_steam_api", return_value=TMP / "steam_api64.dll"), \
+         patch.object(steam_ugc.ctypes, "CDLL", return_value=lib), \
+         patch.object(steam_ugc.SteamUgc, "_bind"), patch.object(steam_ugc.SteamUgc, "favorites_page", page):
+        service = FavoritesService(store=FavoritesStore(TMP / "turns" / "favorites.sqlite"))
+        ended, turns = [], []
+        service.read_done.connect(lambda: ended.append(True))
+        def job():
+            while not ended:
+                with steam_ugc.SteamUgc():
+                    turns.append(len(ended))
+                time.sleep(0.01)
+        service.refresh(force=True)
+        thread = threading.Thread(target=job, daemon=True)
+        thread.start()
+        wait_for(lambda: ended)
+        thread.join(5)
+        service.stop()
+    assert not thread.is_alive(), "the job waits for ever"
+    assert turns and turns[0] == 0, "the job waited for the whole read"
 
 
 def test_the_list_is_dated_before_its_first_page():

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import QApplication
 from app import animations, services, theme
 from app.engines import unavailable as engine
 from app.engines import file_copy
-from app.engines.favorites import NOT_CARRIED, FavoritesStore
+from app.engines.favorites import NOT_CARRIED, OLD_MARK, FavoritesStore, Kept
 from app.engines import outside_playlists as outside
 from app.engines.steam_api import ItemDetails, SteamClient, SteamError, ITEM_CACHE
 from app.engines.rotator.config import Config
@@ -212,13 +213,50 @@ class CleanerTests(unittest.TestCase):
             self.assertEqual(store.snapshot().local, {"1003"}, "written before the wallpaper was there")
             return {item: item != "1002" for item in ids}
         marks = dict(zip(folders, (True, True, False, None)))
+        current = self.root / "myprojects"
+        current.mkdir()
         results = engine.move_many(folders, str(reserve), unsubscribe_many=unsubscribe_many,
-                                   favorites=marks, store=store)
+                                   favorites=marks, current=str(current), store=store)
         self.assertRegex(str(results[1]), "put back")
         self.assertEqual([r.note for r in results if isinstance(r, str)], ["", "", NOT_CARRIED])
         seen = store.snapshot()
         self.assertEqual(seen.local, {"1001"}, "the one put back carries nothing")
         self.assertEqual(seen.steam, {"1001", "1002"}, "Steam's own favorites changed")
+
+    def test_move_leaves_the_favorite_of_a_copy_in_use(self):
+        store, current = FavoritesStore(self.root / "favorites.sqlite"), self.root / "myprojects"
+        folders = [str(self.folder), *(str(wallpaper(self.root, item)) for item in ("1002", "1003"))]
+        for name in ("1001", "[protected] 1002"):
+            (current / name).mkdir(parents=True)
+        store.carry_many({item: True for item in ("1001", "1002", "1003")})
+        results = engine.move_many(folders, str(self.root / "reserve"), unsubscribe_many=self.steam(),
+                                   favorites=dict.fromkeys(folders, False), current=str(current), store=store)
+        self.assertEqual([r.note for r in results], ["", "", ""])
+        self.assertEqual(store.snapshot().local, {"1001", "1002"})
+
+    def test_a_locked_favorites_file_never_holds_up_the_folders(self):
+        store = FavoritesStore(self.root / "favorites.sqlite")
+        store.carry_many({"1003": True})
+        store.wait = .3
+        reserve, current = self.root / "reserve", self.root / "myprojects"
+        current.mkdir()
+        items = ("1001", "1002", "1003", "1004")
+        folders = [str(self.folder), *(str(wallpaper(self.root, item)) for item in items[1:])]
+        marks, tries, write = dict(zip(folders, (True, True, False, False))), [], store.carry_many
+        def carry_many(*args, **options):
+            tries.append([(reserve / item).is_dir() for item in items])
+            return write(*args, **options)
+        held = sqlite3.connect(store.path, isolation_level=None)
+        self.addCleanup(held.close)
+        held.execute("BEGIN IMMEDIATE")
+        began = time.monotonic()
+        with patch.object(store, "carry_many", side_effect=carry_many):
+            results = engine.move_many(folders, str(reserve), unsubscribe_many=self.steam(),
+                                       favorites=marks, current=str(current), store=store)
+        self.assertEqual(tries, [[True] * 4], "one try, with every folder in the reserve")
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual([r.note for r in results], [NOT_CARRIED, NOT_CARRIED, OLD_MARK, ""])
+        self.assertEqual(list(self.root.glob(".toolkit-reserve-*")), [])
 
     def test_move_to_another_drive_carries_before_the_source_goes(self):
         store, seen = FavoritesStore(self.root / "favorites.sqlite"), []
@@ -514,7 +552,7 @@ class CleanerTests(unittest.TestCase):
             self.assertEqual(page.services.jobs.running()[0].phase_text, "Reading Steam's favorites…")
             self.assertFalse(wait_for(lambda: moved.called, .05))
             service.unread = False
-            service.read_done.emit()
+            service.end_read()
             self.assertTrue(wait_for(lambda: not page.acting))
             self.assertEqual(page.messages[-1], ("ok", "2 of 2 wallpapers moved to reserve."))
             self.assertEqual(service.calls[-1], ("poll",))
@@ -527,11 +565,33 @@ class CleanerTests(unittest.TestCase):
                 with patch.object(page, "_answer", return_value=True):
                     page.select_all()
                     page._selected_action("reserve")
-                    service.read_failed.emit("Steam is not running")
+                    service.end_read("Steam is not running")
                     self.assertTrue(wait_for(lambda: not page.acting))
                 self.assertEqual(page.messages[-1][0], "warn")
                 self.assertIn(words, page.messages[-1][1])
                 self.assertEqual(page.model.rowCount(), 0)
+
+    def test_page_hands_over_the_current_folder_and_counts_old_marks_apart(self):
+        page, service, rows = self.favorites_page("1001", "1002", "1003")
+        page.config.destination = str(self.root / "myprojects")
+        def moving(folders, reserve, **options):
+            kept = [Kept(folder) for folder in folders]
+            kept[0].note, kept[1].note = NOT_CARRIED, OLD_MARK
+            return kept
+        with patch.object(page, "_answer", return_value=True), \
+             patch.object(engine, "move_many", side_effect=moving) as moved:
+            page.select_all()
+            page._selected_action("reserve")
+            self.assertTrue(wait_for(lambda: not page.acting))
+        self.assertEqual(moved.call_args.kwargs["current"], page.config.destination)
+        self.assertEqual(page.messages[-1], ("warn", "3 of 3 wallpapers moved to reserve. 1 without their "
+                                             "favorite, 1 may show an old favorite mark; see the Cleaner log."))
+
+    def test_the_heart_says_where_its_mark_is_kept(self):
+        page, service, rows = self.favorites_page("1001", "1002")
+        service.gone = {"1002"}
+        self.assertIn("saved in Steam", page.model.cell(rows[0], 1).mark_tip)
+        self.assertIn("kept by the Toolkit", page.model.cell(rows[1], 1).mark_tip)
 
     def test_deleting_does_not_wait_for_steams_list(self):
         page, service, rows = self.favorites_page("1001", unread=True)

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QStackedLayout, QVBoxLayout
 
 from .. import theme
 from ..engines import reserve as engine
-from ..engines.favorites import NOT_CARRIED
+from ..engines.favorites import CarriedMarks
 from ..engines.rotator.config import Config
 from ..services import begin
 from ..ui.kit import (
@@ -18,7 +18,7 @@ from ..ui.kit import (
     TableBar, TableFooter, format as fmt,
 )
 from .base import Page
-from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites
+from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites, carried_words
 from .folder_actions import open_in_explorer
 from .tracker import _Offload
 
@@ -329,6 +329,7 @@ class ReservePage(Page):
         def work(favorites):
             kept = engine.reserve_ids(reserve, current=current, cancelled=self._cancel.is_set)
             results, copied, total = [], 0, sum(r.size for r in items)
+            marks = CarriedMarks(current)
             for item in items:
                 if self._cancel.is_set():
                     break
@@ -340,8 +341,9 @@ class ReservePage(Page):
                                           total + size - item.size)
                 try:
                     result = engine.copy_to_reserve(item.folder, reserve, kept=kept,
-                                                    favorite=favorites[item.folder],
                                                     on_progress=progress, cancelled=self._cancel.is_set)
+                    result = marks.add(result, favorites[item.folder])
+                    marks.write(wait=False)
                     copied += actual
                     total += actual - item.size
                 except InterruptedError:
@@ -350,6 +352,7 @@ class ReservePage(Page):
                     result = err
                 results.append((item, result))
                 self._report_progress("copy", item.title, len(results), len(items), copied, total)
+            marks.write()
             return results, self._cancel.is_set(), copied, total
 
         def start(favorites):
@@ -382,7 +385,7 @@ class ReservePage(Page):
             self._say("warn" if isinstance(outcome, InterruptedError) else "danger", str(outcome))
         else:
             results, stopped, copied, total = outcome
-            succeeded, failed, bare = set(), 0, 0
+            succeeded, failed, notes = set(), 0, []
             for item, result in results:
                 if isinstance(result, Exception):
                     item.note = str(result)
@@ -390,23 +393,23 @@ class ReservePage(Page):
                     self._run.log("error", f"{item.title}: {result}")
                 else:
                     succeeded.add(item.folder)
-                    note = getattr(result, "note", "")
-                    bare += bool(note)
-                    self._run.log("warn" if note else "info",
-                                  f"Copied {item.title} to {result}" + (f"; {note}" if note else ""))
+                    if result.note:
+                        notes.append(result.note)
+                    self._run.log("warn" if result.note else "info",
+                                  f"Copied {item.title} to {result}" + (f"; {result.note}" if result.note else ""))
             self._rows = [r for r in self._rows if r.folder not in succeeded]
             self.model.set_rows(self._rows)
             self.selected.difference_update(succeeded)
             words = (f"{fmt.counted(len(succeeded), 'wallpaper')} copied to reserve · {fmt.size(copied)}"
-                     + (f"; {NOT_CARRIED}." if bare and len(succeeded) == 1 else
-                        f". {fmt.count(bare)} without their favorite; see the To reserve log." if bare else ".")
+                     + (f"; {notes[0]}." if notes and len(succeeded) == 1 else
+                        "." + carried_words(notes, self.title))
                      + (f" {failed} failed; see the row for details." if failed else "")
                      + (" Stopped; remaining wallpapers are kept in the list." if stopped else ""))
             result = ("stopped" if stopped else "failed" if failed and not succeeded else
-                      "problems" if failed or bare else "clean")
+                      "problems" if failed or notes else "clean")
             self._run.update(done=copied, total=total)
             self._run.finish(result, words)
-            self._say("warn" if stopped or failed or bare else "ok", words)
+            self._say("warn" if stopped or failed or notes else "ok", words)
         self._run = None
         self._render()
 

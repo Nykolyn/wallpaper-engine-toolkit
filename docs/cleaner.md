@@ -104,12 +104,14 @@ the small heart in the column's title sorts by it. The favorites are Steam's, as
 longer has, so for those the Toolkit keeps the change itself.
 
 **Move to reserve gives the copy the favorite the wallpaper has** when the move
-starts. It is written once the wallpaper is in the reserve; one that is put back
-carries nothing, and Steam's own favorites are not changed. If Steam's list was
+starts. The marks are written together once every wallpaper is in its place, so they
+never hold up a folder; one that is put back carries nothing, and Steam's own
+favorites are not changed. A folder of the same name among the current wallpapers
+keeps its favorite ([details](reserve.md#favorites)). If Steam's list was
 never read, it is read before anything moves (the status line says *Reading Steam's
 favorites…*). If a favorite is not known or cannot be written, the wallpaper is
 moved all the same, and the result and the log say that *its favorite was not
-carried over*.
+carried over*, or that it *may show an old favorite mark*.
 
 ## Outside playlists
 

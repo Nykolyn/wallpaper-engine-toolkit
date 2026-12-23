@@ -16,7 +16,8 @@ TMP = Path(tempfile.mkdtemp(prefix="favorites_test_"))
 os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
 (TMP / "data").mkdir()
 
-from app.engines.favorites import FavoritesStore                          # noqa: E402
+from app.engines.favorites import (                                       # noqa: E402
+    NOT_CARRIED, OLD_MARK, CarriedMarks, FavoritesStore)
 
 WORKSHOP = "X:/steam/steamapps/workshop/content/431960/123"
 COPY = "X:/reserve/123"
@@ -56,6 +57,61 @@ def test_copy_and_workshop_are_separate():
     assert s.snapshot().value(WORKSHOP) is False and s.snapshot().value(COPY) is True
     s.carry(False, COPY)
     assert s.snapshot().value(COPY) is False
+
+
+def test_a_jobs_marks():
+    s = store("job")
+    current = TMP / "job" / "myprojects"
+    for name in ("[protected] 1", "2", "[protected]"):
+        (current / name).mkdir(parents=True)
+    old = ("1", "2", "3")
+    s.carry_many({name: True for name in old})
+    marks = CarriedMarks(str(current), s)
+    kept = [marks.add(f"X:/reserve/{name}", on)
+            for name, on in (("1", False), ("2", False), ("3", False), ("4 (2)", True), ("5", None))]
+    assert s.snapshot().local == set(old), "nothing is written before write()"
+    marks.write()
+    # an old mark goes, unless a wallpaper in use has it
+    assert s.snapshot().local == {"1", "2", "4 (2)"}
+    assert [k.note for k in kept] == ["", "", "", "", NOT_CARRIED]
+    assert kept[0] == "X:/reserve/1"
+    for unknown in ("", None, str(current / "gone")):   # nobody can say what is in use
+        marks = CarriedMarks(unknown, s)
+        assert marks.add("X:/reserve/1", False).note == ""
+        marks.write()
+        assert s.snapshot().is_local("1")
+
+
+def test_a_jobs_marks_wait_for_a_lock_once():
+    s = store("locked")
+    current = TMP / "locked" / "myprojects"
+    current.mkdir(parents=True)
+    s.carry_many({"1": True, "2": True})
+    s.wait = 0.3
+    marks = CarriedMarks(str(current), s)
+    kept = [marks.add(name, on) for name, on in (("1", False), ("2", True), ("3", False), ("4", True))]
+    held = sqlite3.connect(s.path, isolation_level=None)
+    held.execute("BEGIN IMMEDIATE")
+    began = time.monotonic()
+    for _ in range(5):
+        marks.write(wait=False)
+    assert time.monotonic() - began < 0.2, "waited for the lock"
+    assert not any(k.note for k in kept), "it may still be written"
+    marks.write()
+    assert 0.25 < time.monotonic() - began < 0.8, "one wait"
+    # only what is wrong in the file is said: 2 is a favorite there already, 3 is none
+    assert [k.note for k in kept] == [OLD_MARK, "", "", NOT_CARRIED]
+    held.close()
+    marks = CarriedMarks(str(current), s)
+    marks.add("4", True)
+    held = sqlite3.connect(s.path, isolation_level=None)
+    held.execute("BEGIN IMMEDIATE")
+    marks.write(wait=False)
+    held.close()
+    assert not s.snapshot().is_local("4")
+    marks.add("5", True)
+    marks.write(wait=False)                     # what was owed goes with the next
+    assert s.snapshot().local == {"1", "2", "4", "5"}
 
 
 def test_never_read_is_not_empty():

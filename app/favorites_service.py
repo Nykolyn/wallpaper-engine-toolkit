@@ -37,8 +37,8 @@ class FavoritesService(QObject):
     read_done = Signal()                # it was read whole
 
     # From the worker: the file as last read, the click it settles, what went wrong,
-    # whether Steam's list was read.
-    _arrived = Signal(object, object, str, bool)
+    # which read of Steam's list has ended (0: none).
+    _arrived = Signal(object, object, str, int)
 
     LINGER = 1.5            # seconds the Steam connection outlives a click
     REFUSED_MS = 5000
@@ -57,6 +57,7 @@ class FavoritesService(QObject):
         self._seen: Favorites | None = None
         self._wanted: dict[tuple[str, str], _Click] = {}        # shown, not saved yet
         self._refused: dict[tuple[str, str], _Click] = {}
+        self.reads_ended = 0            # the number of the last read whose end was told
 
         # Shared, under _wake.
         self._wake = threading.Condition()
@@ -64,6 +65,7 @@ class FavoritesService(QObject):
         self._look_asked = True
         self._read_asked: bool | None = None                    # True: forced
         self._reading = False
+        self._read_number = 0                                   # of the last read begun
         self._stop_at: float | None = None
 
         # The worker's.
@@ -112,6 +114,11 @@ class FavoritesService(QObject):
                   "saving-" if key in self._wanted and key[0] == "steam" else "")
         return prefix + ("on" if on else "off")
 
+    def in_steam(self, folder: str) -> bool:
+        """Whether its mark is Steam's; the file keeps those of items Steam no longer has."""
+        table, item = mark_key(folder)
+        return table == "steam" and not (self._seen is not None and item in self._seen.gone)
+
     def count(self, folders: Iterable[str]) -> int:
         return sum(self.value(folder) is True for folder in folders)
 
@@ -130,12 +137,16 @@ class FavoritesService(QObject):
         self.mark_changed.emit(folder, "add" if click.on else "remove")
         self.changed.emit()
 
-    def refresh(self, force: bool = False) -> None:
-        """Read Steam's list if it is a day old, or in any case when forced."""
+    def refresh(self, force: bool = False) -> int:
+        """Read Steam's list if it is a day old, or in any case when forced. Returns the
+        number of the read that answers: a forced one's end is told once `reads_ended`
+        has come to it."""
         with self._wake:
-            if not self._reading:
-                self._read_asked = force or bool(self._read_asked)
-                self._wake.notify()
+            if self._reading:
+                return self._read_number
+            self._read_asked = force or bool(self._read_asked)
+            self._wake.notify()
+            return self._read_number + 1
 
     def poll(self) -> None:
         """Take over what the other process changed."""
@@ -151,15 +162,17 @@ class FavoritesService(QObject):
             self._wake.notify()
         self._thread.join(2)
 
-    def _receive(self, seen: Favorites, click: _Click | None, reason: str, read: bool) -> None:
+    def _receive(self, seen: Favorites, click: _Click | None, reason: str, read: int) -> None:
         if self._stopped():
             return
         before, self._seen = self._seen, seen
         if click is None:
-            if reason:
-                self.read_failed.emit(reason)
-            elif read:
-                self.read_done.emit()
+            if read:
+                self.reads_ended = read
+                if reason:
+                    self.read_failed.emit(reason)
+                else:
+                    self.read_done.emit()
         elif self._wanted.get(click.key) is click:      # else a newer one is on its way
             del self._wanted[click.key]
             if reason:
@@ -275,32 +288,33 @@ class FavoritesService(QObject):
         return True
 
     def _read(self, force: bool) -> None:
-        reason, read = "", False
+        if self._look():                # the other process may have read it just now
+            self._tell()
+        started = self._clock()
+        fresh = (_within(self._latest.read_at, started, self.MAX_AGE)
+                 or _within(self._failed_at, started, self.RETRY_AFTER))
+        with self._wake:
+            if fresh and not (force or self._read_asked):
+                return
+            self._read_asked = None     # one forced meanwhile is this one
+            self._reading = True
+            self._read_number += 1
+        reason = ""
         try:
-            if self._look():            # the other process may have read it just now
-                self._tell()
-            started = self._clock()
-            fresh = (_within(self._latest.read_at, started, self.MAX_AGE)
-                     or _within(self._failed_at, started, self.RETRY_AFTER))
-            with self._wake:            # one forced meanwhile is this one, or it would go unanswered
-                self._reading = force or bool(self._read_asked) or not fresh
-                if self._reading:
-                    self._read_asked = None
-            if self._reading:
-                if self._latest.problem:
-                    raise OSError(self._latest.problem)     # there is nowhere to keep the list
-                self._disconnect()      # there is one connection at a time
-                ids = read_favorites(connect=lambda: self._connect(cancelled=self._stopped),
-                                     between=self._serve_between, cancelled=self._stopped)
-                self._store.replace_steam(ids, started)
-                self._failed_at, read = None, True
+            if self._latest.problem:
+                raise OSError(self._latest.problem)     # there is nowhere to keep the list
+            self._disconnect()          # there is one connection at a time
+            ids = read_favorites(connect=lambda: self._connect(cancelled=self._stopped),
+                                 between=self._serve_between, cancelled=self._stopped)
+            self._store.replace_steam(ids, started)
+            self._failed_at = None
         except Exception as err:  # noqa: BLE001 — the old list stays, and the pages say why
             self._failed_at = self._clock()
             reason = str(err) or type(err).__name__
         with self._wake:
             self._reading = False
-        if self._look() or reason or read:
-            self._tell(reason=reason, read=read)
+        self._look()
+        self._tell(reason=reason, read=self._read_number)
 
     def _serve_between(self) -> int:
         before = self._accepted
@@ -313,7 +327,7 @@ class FavoritesService(QObject):
             self._ugc.close()
             self._ugc = None
 
-    def _tell(self, click: _Click | None = None, reason: str = "", read: bool = False) -> None:
+    def _tell(self, click: _Click | None = None, reason: str = "", read: int = 0) -> None:
         if self._stopped():
             return
         try:

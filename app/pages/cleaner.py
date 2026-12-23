@@ -21,7 +21,7 @@ from ..ui.kit import (
 )
 from . import on_steam_found
 from .base import Page
-from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites
+from .favorites_ui import READING, FavoriteMarks, FavoritesModel, FixtureFavorites, carried_words
 from .folder_actions import delete_dialog, delete_tip, deleted_words, gone_where, open_in_explorer
 from .tracker import _Offload
 
@@ -412,7 +412,7 @@ class CleanerPage(Page):
         if self._rotating():
             self._say("warn", "Wait for the rotation or reserve copy to finish before processing wallpapers.")
             return False
-        reserve = self.config.source
+        reserve, current = self.config.source, self.config.destination
         config_path = self.settings.get("tracker", "we_config", None)
         name =f"“{items[0].title}”" if len(items) == 1 else fmt.counted(len(items), "selected wallpaper")
         folders = [item.folder for item in items]
@@ -465,7 +465,8 @@ class CleanerPage(Page):
             def progress(done, _total):
                 self._action_progress.emit(run, skipped + done, len(items))
             # One Steam session for the whole selection (see wallpaper_delete).
-            answers = dict(zip(todo, engine.move_many(todo, reserve, on_progress=progress, favorites=favorites)
+            answers = dict(zip(todo, engine.move_many(todo, reserve, on_progress=progress, favorites=favorites,
+                                                             current=current)
                                if key == "reserve" else delete_wallpapers(todo, permanent=permanent, on_progress=progress)))
             return [(item, answers.get(item.folder, KEPT)) for item in items]
         def start(favorites=None):
@@ -487,7 +488,7 @@ class CleanerPage(Page):
         self.favorites.written()
         if isinstance(results, Exception):
             results = [(item, results) for item in items]
-        succeeded, kept, bare = set(), set(), 0
+        succeeded, kept, notes = set(), set(), []
         for item, result in results:
             if result is KEPT:
                 kept.add(item.folder)
@@ -497,7 +498,8 @@ class CleanerPage(Page):
             else:
                 succeeded.add(item.folder)
                 note = getattr(result, "note", "")
-                bare += bool(note)
+                if note:
+                    notes.append(note)
                 tone, words = (("warn" if note else "ok",
                                 f"“{item.title}” is kept in the reserve: {result}" + (f"; {note}" if note else ""))
                                if key == "reserve" else deleted_words(item.title, result))
@@ -508,14 +510,14 @@ class CleanerPage(Page):
             parked["rows"] = [r for r in parked["rows"] if r.folder not in succeeded]
         failed = len(items) - len(succeeded) - len(kept)
         if len(items) > 1:
-            tone = ("warn" if succeeded or kept else "danger") if failed else "warn" if bare else "ok"
+            tone = ("warn" if succeeded or kept else "danger") if failed else "warn" if notes else "ok"
             words = (f"{len(succeeded)} of {len(items)} wallpapers "
                      + ("moved to reserve." if key == "reserve" else "unsubscribed and deleted.")
-                     + (f" {bare} without their favorite; see the Cleaner log." if bare else "")
+                     + carried_words(notes, self.title)
                      + (f" {len(kept)} now in a playlist, kept." if kept else "")
                      + (f" {failed} failed; see the Cleaner log." if failed else ""))
         run.update(done=len(items), total=len(items))
-        run.finish("failed" if failed and not succeeded else "problems" if failed or bare else "clean", words)
+        run.finish("failed" if failed and not succeeded else "problems" if failed or notes else "clean", words)
         self._filter()
         self._say(tone, words)
 

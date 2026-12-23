@@ -11,7 +11,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Iterable
 
@@ -22,6 +22,7 @@ from .wallpaper_delete import workshop_id
 DB_NAME = "favorites.sqlite"
 SCHEMA_VERSION = 1
 NOT_CARRIED = "its favorite was not carried over"
+OLD_MARK = "it may show an old favorite mark, left under its name"
 
 _SCHEMA = (
     "CREATE TABLE local (name TEXT PRIMARY KEY)",
@@ -67,22 +68,24 @@ class Favorites:
 
 
 class Kept(str):
-    """Where a copy of a wallpaper is now; `note` says so if its favorite is not there."""
+    """Where a copy of a wallpaper is now; `note` says what is wrong with its favorite."""
 
     note = ""
 
 
 class FavoritesStore:
+    wait = 10.0         # seconds another process may keep the file
+
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path is not None else app_data_dir() / DB_NAME
 
     @contextmanager
-    def _transaction(self, begin: str = "BEGIN IMMEDIATE"):
+    def _transaction(self, begin: str = "BEGIN IMMEDIATE", wait: bool = True):
         """One transaction on a connection of its own, closed afterwards: an open
         handle would block the update backup. Every failure is an OSError."""
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            conn = sqlite3.connect(self.path, timeout=self.wait if wait else 0, isolation_level=None)
             try:
                 conn.execute(begin)
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -104,12 +107,12 @@ class FavoritesStore:
         except sqlite3.Error as err:
             raise OSError(f"{self.path.name} could not be used: {err}") from err
 
-    def snapshot(self) -> Favorites:
+    def snapshot(self, wait: bool = True) -> Favorites:
         if not self.path.exists():
             return Favorites()
         try:
             # deferred: a reader takes no write lock, and sees all tables at one moment
-            with self._transaction("BEGIN") as conn:
+            with self._transaction("BEGIN", wait) as conn:
                 read_at = _meta(conn, "read_at")
                 return Favorites(
                     local=frozenset(r[0] for r in conn.execute("SELECT name FROM local")),
@@ -160,7 +163,14 @@ class FavoritesStore:
 
     def carry(self, on: bool, target_folder: str | os.PathLike) -> None:
         """Give a new copy its source's value, replacing an old one under that name."""
-        self.set_local(Path(target_folder).name, on)
+        self.carry_many({target_folder: on})
+
+    def carry_many(self, marks: dict[str | os.PathLike, bool], wait: bool = True) -> None:
+        """`carry` for each target folder: all of them or none."""
+        keys = {identity(Path(target).name): on for target, on in marks.items()}
+        with self._transaction(wait=wait) as conn:
+            for key, on in keys.items():
+                _mark(conn, "local", key, on)
 
     def imported(self) -> bool:
         if not self.path.exists():
@@ -177,18 +187,65 @@ class FavoritesStore:
                 conn.execute("INSERT INTO meta VALUES ('imported', '1')")
 
 
-def carry_over(on: bool | None, target: str | os.PathLike, store: FavoritesStore | None = None) -> Kept:
-    """`FavoritesStore.carry` for a wallpaper just put at ``target``, which stays there
-    whatever happens to its mark. ``on`` None: the original's was not known."""
-    kept = Kept(target)
-    try:
-        if on is not None:
-            (store or FavoritesStore()).carry(on, target)
-            return kept
-    except Exception:  # noqa: BLE001 — said in the note
-        pass
-    kept.note = NOT_CARRIED
-    return kept
+class CarriedMarks:
+    """The favorites one job gives the copies it makes: each its original's.
+
+    The copies are safe before a mark is written, and nothing here raises. A mark that
+    cannot be written stays owed to the next `write`, so a file another process holds
+    costs the job one wait, at its end.
+    """
+
+    def __init__(self, current: str | None, store: FavoritesStore | None = None):
+        self._store = store or FavoritesStore()
+        self._current = current
+        self._owed: dict[Kept, bool] = {}
+
+    def add(self, target: str | os.PathLike, on: bool | None) -> Kept:
+        """The copy at ``target`` and its original's mark; None: that was not known."""
+        kept = Kept(target)
+        if on is None:
+            kept.note = NOT_CARRIED
+        elif on or self._may_clear(kept):
+            self._owed[kept] = on
+        return kept
+
+    def write(self, wait: bool = True) -> None:
+        """Write what is owed; ``wait`` for a file in use, and note what was not written."""
+        if not self._owed:
+            return
+        try:
+            self._store.carry_many(self._owed, wait)
+        except Exception:  # noqa: BLE001 — said in the notes
+            if wait:
+                self._note()
+        else:
+            self._owed.clear()
+
+    def _note(self) -> None:
+        seen = self._store.snapshot(wait=False)
+        for kept, on in self._owed.items():
+            if seen.problem or seen.is_local(Path(kept).name) != on:
+                kept.note = NOT_CARRIED if on else OLD_MARK
+
+    def _may_clear(self, target: Kept) -> bool:
+        """An old mark under this name goes, unless it is that of a wallpaper in use."""
+        return self._in_use is not None and identity(Path(target).name) not in self._in_use
+
+    @cached_property
+    def _in_use(self) -> set[str] | None:
+        """The wallpapers in the current folder; None when that cannot be told."""
+        if not self._current or not self._current.strip():
+            return None
+        found = set()
+        try:
+            for name in os.listdir(self._current):
+                try:
+                    found.add(identity(name))
+                except ValueError:
+                    pass                        # no wallpaper's folder
+        except OSError:
+            return None
+        return found
 
 
 def _mark(conn: sqlite3.Connection, table: str, key: str, on: bool) -> None:

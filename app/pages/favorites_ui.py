@@ -8,13 +8,14 @@ what went wrong. None of them reads a file: the service answers from memory.
 from __future__ import annotations
 
 import os
+from collections import Counter
 from functools import cached_property
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 
 from .. import animations
-from ..engines.favorites import mark_key
+from ..engines.favorites import NOT_CARRIED, OLD_MARK, mark_key
 from ..ui.kit import FavoritesButton, MarkCell, TableModel, format as fmt, marks
 
 # A burst of changes is counted once, and after the heart has played: counting
@@ -22,6 +23,14 @@ from ..ui.kit import FavoritesButton, MarkCell, TableModel, format as fmt, marks
 SETTLE_MS = animations.MARK_ADD + 60
 READING = "Reading Steam's favorites…"
 POLL_MS = 2000              # between two looks for what the tray changed
+
+
+def carried_words(notes: Iterable[str], log: str) -> str:
+    """What a job's summary says of its copies' `notes` (engines.favorites.Kept), or ""."""
+    count = Counter(notes)
+    said = [f"{fmt.count(count[note])} {words}" for note, words in (
+        (NOT_CARRIED, "without their favorite"), (OLD_MARK, "may show an old favorite mark")) if count[note]]
+    return f" {', '.join(said)}; see the {log} log." if said else ""
 
 
 def _key(folder: str) -> tuple[str, str] | None:
@@ -72,10 +81,10 @@ class FavoritesModel(TableModel):
                     "" if self.favorites is None else
                     "Not known: the favorites cannot be read" if self.favorites.problem else
                     "" if self.favorites.loaded else "Not known yet: the favorites are being read")
-        steam = mark_key(folder)[0] == "steam"
         if mark in ("on", "off"):
-            return f"{marks.tip(mark)} ({'saved in Steam' if steam else 'kept by the Toolkit'})"
-        return "" if steam else "The last change was not saved. Click to try again"
+            where = "saved in Steam" if self.favorites.in_steam(folder) else "kept by the Toolkit"
+            return f"{marks.tip(mark)} ({where})"
+        return "" if mark_key(folder)[0] == "steam" else "The last change was not saved. Click to try again"
 
     def mark_key(self, item) -> bool | None:
         if self.favorites is None:
@@ -159,7 +168,8 @@ class FavoriteMarks(QObject):
         super().__init__(page)
         self.service = service
         self._page = page
-        self._waiting: Callable[[], None] | None = None     # a job, for Steam's list
+        self._waiting: Callable[[], None] | None = None     # a job, for Steam's list,
+        self._answer = 0                                    # and the read that brings it
         self._views: list[tuple[FavoritesModel, object]] = []
         self._settle = QTimer(self, singleShot=True, interval=SETTLE_MS)
         self._settle.timeout.connect(self._settled)
@@ -215,7 +225,7 @@ class FavoriteMarks(QObject):
             go()
         else:
             self._waiting = go
-            self.service.refresh(force=True)    # unforced, it may end without a word
+            self._answer = self.service.refresh(force=True)     # unforced, it may end without a word
 
     def stop_waiting(self) -> bool:
         """Forget the job `when_known` has not started yet; False if there is none."""
@@ -223,6 +233,8 @@ class FavoriteMarks(QObject):
         return waiting is not None
 
     def _go_on(self, *_) -> None:
+        if self.service.reads_ended < self._answer:
+            return                      # an earlier read's end, told late
         waiting, self._waiting = self._waiting, None
         if waiting is not None:
             waiting()
@@ -394,3 +406,6 @@ class FixtureFavorites:
 
     def state(self, folder: str) -> str:
         return "on" if self.value(folder) else "off"
+
+    def in_steam(self, folder: str) -> bool:
+        return mark_key(folder)[0] == "steam"

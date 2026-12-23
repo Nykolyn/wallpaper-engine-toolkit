@@ -25,6 +25,9 @@ class FakeFavorites(QObject):
         self.unread = False             # Steam's list was never read
         self.problem = ""
         self.failed: set = set()
+        self.gone: set[str] = set()     # ids Steam no longer has
+        self.reads_ended = 0
+        self.reads_asked = 0
         self.calls: list[tuple] = []
 
     def value(self, folder):
@@ -41,6 +44,10 @@ class FakeFavorites(QObject):
         if on is None:
             return "unknown"
         return ("refused-" if mark_key(folder) in self.failed else "") + ("on" if on else "off")
+
+    def in_steam(self, folder):
+        table, item = mark_key(folder)
+        return table == "steam" and item not in self.gone
 
     def count(self, folders):
         return sum(self.value(folder) is True for folder in folders)
@@ -70,6 +77,16 @@ class FakeFavorites(QObject):
 
     def refresh(self, force=False):
         self.calls.append(("refresh", force))
+        self.reads_asked += 1
+        return self.reads_asked
+
+    def end_read(self, reason="", number=None):
+        """The read asked for last ends, or an earlier `number`."""
+        self.reads_ended = self.reads_asked if number is None else number
+        if reason:
+            self.read_failed.emit(reason)
+        else:
+            self.read_done.emit()
 
     def poll(self):
         self.calls.append(("poll",))

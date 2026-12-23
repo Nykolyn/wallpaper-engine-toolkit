@@ -53,7 +53,9 @@ gets the favorite its original has**: the heart shown when the copying starts, a
 click still being saved included. From then on the two are separate: the copy's is
 kept by the Toolkit, as in the [Rotator](rotator.md#favorites), and changing one
 leaves the other alone. A wallpaper that is not a favorite gives a copy that is not
-one, even if an older copy of that name was. The hearts can be clicked during a
+one: a mark left by an older copy of that name goes. It stays if a folder of that
+name, `[protected]` or not, is among the current wallpapers, because the mark is that
+folder's too, or if the current folder is not set or cannot be read. The hearts can be clicked during a
 copy; that changes Steam's favorite, not the copy being made.
 
 If Steam's list was never read, it is read first (*Reading Steam's favorites…*,
@@ -61,6 +63,10 @@ about half a minute), and the copying starts after it. If it cannot be read, or 
 Toolkit's favorites file cannot be read or written, the wallpaper is copied all the
 same and the result says that *its favorite was not carried over*, or for several
 how many are without their favorite; the log names them. Set those in the Rotator.
+If only the removal of an old mark failed, it says that the copy *may show an old
+favorite mark*. A favorites file in use by another process does not slow the copying:
+its marks are written with the next wallpaper, or at the end, after a wait of up to
+ten seconds.
 
 ## While it copies
 
