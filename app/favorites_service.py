@@ -116,9 +116,10 @@ class FavoritesService(QObject):
     @property
     def copies_pending(self) -> bool:
         """Whether Steam's list names favorites and the copies made before have no hearts
-        yet. That is done once, so an empty list, true or not, must not use it up."""
+        yet. That is done once, so neither an empty list, true or not, nor a click made
+        after one must use it up."""
         seen = self._seen
-        return seen is not None and not seen.problem and bool(seen.steam) and not seen.imported
+        return seen is not None and not seen.problem and seen.named and not seen.imported
 
     def import_copies(self, folders: Iterable[dict]) -> None:
         """Give those copies their hearts, once; `folders` is each root's part of the index."""
@@ -358,7 +359,7 @@ class FavoritesService(QObject):
         if self._look():
             self._tell()
         seen = self._latest
-        if (seen.problem or not seen.steam or seen.imported
+        if (seen.problem or not seen.named or seen.imported
                 or _within(self._copies_failed_at, self._clock(), self.RETRY_AFTER)):
             return
         names = {identity(name) for folders in roots

@@ -466,6 +466,30 @@ def test_an_account_without_favorites_is_read_too():
         assert c.store.snapshot().is_local("1")
 
 
+def test_a_click_after_an_empty_answer_is_no_list_either():
+    with Case("clicked", known=False) as c:
+        marked: list = []
+        c.service.copies_marked.connect(marked.append)
+        roots = [{"1": FolderInfo("1"), "2": FolderInfo("2")}]
+        c.service.refresh()
+        wait_for(lambda: c.reads)
+        c.service.toggle(ONE)
+        wait_for(lambda: c.service.state(ONE) == "on")
+        assert c.store.snapshot().steam == {"1"} and not c.service.copies_pending
+        c.service.import_copies(roots)
+        c.service.toggle("X:/reserve/z")            # served after it
+        wait_for(lambda: c.store.snapshot().is_local("z"))
+        assert not c.store.snapshot().imported and not c.store.snapshot().is_local("1")
+        c.steam.favorites.add("2")                  # Steam names all of them this time
+        c.service.refresh(force=True)
+        wait_for(lambda: c.service.copies_pending)
+        c.service.import_copies(roots)
+        c.service.import_copies(roots)
+        wait_for(lambda: marked)
+        c.settle()
+        assert marked == [2] and c.store.snapshot().local == {"1", "2", "z"} and not c.service.copies_pending
+
+
 def test_a_forced_read_is_not_lost_in_one_that_will_not_be_made():
     """A page may wait for the end of the read it forced."""
     with Case("forced", listed=["1"]) as c:

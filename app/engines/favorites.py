@@ -53,6 +53,7 @@ class Favorites:
     read_at: float | None = None
     problem: str = ""
     imported: bool = False      # the copies made before there were marks have theirs
+    named: bool = False         # Steam's list itself named something, not only our later clicks
 
     def value(self, folder: str | os.PathLike) -> bool | None:
         return self.at(mark_key(folder))
@@ -136,7 +137,9 @@ class FavoritesStore:
                     frozenset(r[0] for r in conn.execute("SELECT id FROM steam")),
                     gone={i: bool(on) for i, on in conn.execute("SELECT id, favorite FROM gone")},
                     read_at=None if read_at is None else float(read_at),
-                    imported=_meta(conn, "imported") is not None)
+                    imported=_meta(conn, "imported") is not None,
+                    named=bool(conn.execute("SELECT EXISTS(SELECT 1 FROM steam WHERE id NOT IN "
+                                            "(SELECT id FROM clicks))").fetchone()[0]))
         except (OSError, ValueError) as err:
             return Favorites(problem=str(err))
 

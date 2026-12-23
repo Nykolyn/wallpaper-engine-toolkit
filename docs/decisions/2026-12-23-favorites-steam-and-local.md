@@ -35,7 +35,7 @@ Toolkit keeps, whatever id the copy's name or `project.json` has.
   when the one who asked is gone, or after three idle seconds.
 - **"No favorites" is believed only when it was asked for.** An empty answer does not
   replace a list that has some, unless the owner pressed Refresh, and it neither makes
-  nor uses up the one marking of the copies.
+  nor uses up the one marking of the copies; nor does a heart clicked after it.
 
 **Why.** Wallpaper Engine's favorite is Steam's Workshop favorite, and it has none
 for a local wallpaper, while everything the Rotator draws is a local copy. Steam
