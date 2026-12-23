@@ -1550,6 +1550,15 @@ kept.append(grid_bar.value())
 app.processEvents()
 check(f"the grid keeps its place when its rows are put in order again ({kept})",
       kept == [700, 700] and grid_bar.value() == 700)
+other = [PlaylistRow(entry(MYP / f"v_{n}"), "queue", n, folder=str(MYP / f"v_{n}"), title=f"Dune {n}",
+                     on_screen=n == 70) for n in range(1, 80)]
+tracker_in_window._show_rows("Monitor2", other, False, NOW)
+app.processEvents()
+check("another monitor's playlist opens at the wallpaper on its screen",
+      fav_model.row_of_item(69) in tracker_in_window.grid.visible_rows())
+grid_bar.setValue(0)
+tracker_in_window._show_rows("Monitor2", other, False, NOW)
+check("and once scrolled away from it, stays where it is", grid_bar.value() == 0)
 tracker_in_window.view.set_current_index(0)
 tracker_in_window._show_rows("", fav_rows, False, NOW)
 

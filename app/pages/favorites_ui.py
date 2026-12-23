@@ -214,8 +214,9 @@ class FavoriteMarks(QObject):
     def explain_empty(self, model: FavoritesModel, filtering: bool, nothing_matches: str) -> None:
         """Give `model` the words for a list its filter leaves empty."""
         words = (nothing_matches if filtering else "" if not model.favorites_only else
-                 "No favorites yet. Click the heart beside a name to add one." if model.look()[1]
-                 else self._why_not_known(model))
+                 self._why_not_known(model) if not model.look()[1] else
+                 "No favorites yet. Click the heart beside a name to add one." if model.items()
+                 else "")
         if words != model.empty_text:
             model.empty_text = words
             self._repaint()

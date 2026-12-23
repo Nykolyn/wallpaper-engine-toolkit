@@ -152,8 +152,11 @@ the ones in Steam: Steam is not asked and need not be running. The
 [Tracker](tracker.md#favorites) shows the same hearts.
 
 - **Favorites** beside the filter leaves the favorites of the view, together with
-  the filter's words, and says how many there are. It is off again when the
-  window is next opened.
+  the filter's words, and says how many there are, as the table's footer then
+  does (*4 favorites*, or *2 of 7 folders* with words in the filter). It is off
+  again when the window is next opened.
+- A list left empty says why: *No favorites yet*, with how to add one, *No folder
+  matches this filter*, or that the favorites are being read or cannot be.
 - The small heart in the **Folder** title sorts by them: favorites first, then
   last; within each, the rows keep the order they had.
 - A click never moves a row. A heart removed while only favorites show leaves

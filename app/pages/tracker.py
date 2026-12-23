@@ -1656,7 +1656,7 @@ class TrackerPage(Page):
     def _show_rows(self, monitor: str, rows: list[PlaylistRow], in_order: bool,
                    now: datetime) -> None:
         same = monitor == self._list_monitor
-        places = self._places() if same else (0, 0)
+        places = self._places() if same else (0, None)
         self._list_monitor = monitor
         if self._deleted:
             rows = [row for row in rows if folder_key(row.folder) not in self._deleted]
@@ -1733,11 +1733,14 @@ class TrackerPage(Page):
         """How far the table and the grid are scrolled."""
         return self.table.verticalScrollBar().value(), self.grid.verticalScrollBar().value()
 
-    def _go_to(self, places: tuple[int, int]) -> None:
+    def _go_to(self, places: tuple[int, int | None]) -> None:
+        """Scroll to `places`; the grid to the wallpaper on screen for None."""
         self.table.verticalScrollBar().setValue(places[0])
         if self.grid_shown():
             self.grid.doItemsLayout()       # after a reset it has nowhere to scroll to until laid out
-            self.grid.verticalScrollBar().setValue(places[1])
+            self.grid.verticalScrollBar().setValue(places[1] or 0)
+            if places[1] is None:
+                self.grid.scrollTo(self.grid.currentIndex())
 
     def _select_on_screen(self) -> None:
         index = next((i for i, row in enumerate(self.model.items()) if row.on_screen), -1)
