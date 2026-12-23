@@ -132,7 +132,7 @@ The draw in `_move_phase`: the existing exponential race runs three times — ov
 - Produces:
   - `@dataclass(frozen=True) tables.MarkCell(Cell)` with `mark: str = "off"` (the service's states) and `mark_tip: str = ""`; a frozen value, so row tiles stay right.
   - Clicks: `Table.action_clicked(row, column, "favorite")`, never a row click; 28 × 28 px. **Ctrl+D** does the same for the current row. `ThumbGrid.mark_clicked(int row)`.
-  - `Table.play_mark(item_index: int, how: str)` and `ThumbGrid.play_mark(row, how)` with `how` in `add | remove | refused`.
+  - `Table.play_mark(row: int, how: str)` and `ThumbGrid.play_mark(row, how)` with `how` in `add | remove | refused`.
   - `TableModel.mark_key(item) -> bool | None` (override), `TableModel.sort_by_mark(order)`, `mark_order() -> Qt.SortOrder | None`; `Column.mark: bool = False` puts the small sorting heart in the header above the marks.
   - `marks.frames(how: str, size: int, dpr: float) -> list[QPixmap]`.
 - Look and motion from `rotator.html`: heart between preview and name; favorite = full heart, rose name, framed preview, rose wash fading out before the next column; off = hollow heart; unknown = dotted; saving = arc; refused = amber "!". Add 340 ms, remove 160 ms. The wash lies under the text and inside the cell, over zebra, hover, selection and the Tracker's on-screen row; a dimmed row dims it too.

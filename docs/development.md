@@ -878,8 +878,8 @@ spinners.
 - **A favorite's mark plays once, over its own cell.** `play_mark(row, how)`
   on a `Table` or a `ThumbGrid` runs a `MarkPlayer` (`marks.py`): one timer,
   alive only while a mark plays, that repaints that cell. A frame is a copy of
-  the row's tile with the new look's tile laid into it and a heart drawn
-  beforehand. It ends with its row: scrolled away, a model reset, a hidden view.
+  the row's tile with the new look's tile laid into it, behind a soft front,
+  and a heart drawn beforehand. It ends with its row: scrolled away, a model reset, a hidden view.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).
@@ -908,7 +908,7 @@ named as in the design, and each has all of the design's states.
 | `progress.py` | `ProgressBar` (3–8 px; determinate, eased over `motion.slow`; indeterminate; error; success; optional caption row) and `ProgressRing` (58, 52, 34 px; percentage, spin, done) |
 | `cards.py` | `StatCard` (default, hover when `clickable` — an empty one too, `set_loading`, empty, `set_empty(why, link=True)` for a reason written as a link, tone `lo` for the last known), `MonitorCard` (compact or `detail=True`; a playlist shown to its end closes the ring in ok, turns the count green with a flash and gives the card an ok edge) and `MonitorView`, the plain values a page fills it from (`remaining_approx` for `≈`; `timer` "paused" or "stopped" says so in REMAINING without changing the badge), `ToolTile` (a tool of the loop on the Overview: status line and tone, thin bar, mono meta; `set_active` accents the one whose job runs, with a pulsing dot; `clicked` on a click, Enter or Space) |
 | `tables.py` | `Table`, `TableModel`, `Column`, `Cell` (`sub=` a second, quieter line), `MarkCell` (a `Cell` with the favorite's heart; `Table.play_mark`), `ChipCell`, `ButtonCell` (a button drawn in the row, Accent on the row under the pointer; `Table.button_clicked(row, column)`), `ButtonsCell` of `CellButton`s (glyph buttons side by side, as small IconButtons: quiet in text.lo until the row is hovered, an empty slot keeps the rest in line, `mark=True` a glyph that says something and takes no click, `enabled=False` faded; each shows its `tip`; `Table.action_clicked(row, column, key)`; `buttons_width(n)` for the column), `BusyCell` (a ring and its words; `Table.set_spinning(items)` turns it), `DiscCell` (a glyph on a disc), `Group`, `RowDelegate`, `TableHeader`, `TableBar`, `TableSummary`, `TableFooter`; `disc_pixmap`, `paint_spinner` (the kit `Spinner`'s ring, for delegates); `ListRow` (`title_note`, `tick`, `dimmed`, `meta_tone`, `thumb_size`, `chips_inline`), `paint_list_row`, `RowList`; `SkeletonRows` (placeholder rows, shimmering or still); `Thumb` and `paint_thumb` |
-| `marks.py` | the favorite's mark: `mark_pixmap(state, look)` (`on`, `off`, `unknown`, `saving-…`, `refused-…`: full, hollow, dotted, an arc, a "!"), `wash_pixmap` (the light behind a favorite's name), `thumb_edge`, `frames(how, size, dpr)` and `MarkPlayer`. Drawn by a `MarkCell` in a `Table` and by a `ThumbGrid` card |
+| `marks.py` | the favorite's mark: `mark_pixmap(state, look)` (`on`, `off`, `unknown`, `saving-…`, `refused-…`: full, hollow, dotted, an arc, a "!"), `wash_pixmap` (the light behind a favorite's name, on its row's ground; drawn in 16 bits and dithered, as eight show bands) and `card_light`, `thumb_edge`, `frames(how, size, dpr)` and `MarkPlayer`. Drawn by a `MarkCell` in a `Table` and by a `ThumbGrid` card |
 | `thumbs.py` | `ThumbLoader`: Steam previews for the gallery (`request`), and a wallpaper folder's own preview (`request_local`), read on a worker and kept in `data/thumbs/local/` |
 | `log.py` | `LogPanel` (a job's log as a card, newest line first: `append(time, kind, message)`, All / Problems, copy, live dot, "writing to rotator.log" — or a file only read back, `set_file(name, writing=False)` — closes to its header, which then shows the newest line and a problem count; `fill=True` takes its layout's height and keeps the console open while collapsed, the Overview's glance), `LogModel` (the last 5 000 lines in a ring, its rows newest first; `lines()` oldest first), `ProblemsFilter`, `LogView`, `ConsoleExcerpt` (a few lines quoted in a console well) |
 | `toast.py` | `Toast` (ok, info, warn, danger: a neutral card with its hue down the left edge; an action link; close) and `ToastHost` (stacks a page's toasts bottom-right, at most four) |
@@ -967,7 +967,7 @@ name, 28 px that take a click of their own:
 `Table.action_clicked(row, column, "favorite")`, as Ctrl+D is for the current
 row; an `unknown` one takes none, and hands none to the row. A favorite's name,
 preview and cell are lit in the `favorite` tokens, over whatever ground the row
-has. `Column(mark=True)` puts a small heart in the title, above the others,
+has ([3:1 for the heart](decisions/2026-12-23-heart-contrast.md) on each). `Column(mark=True)` puts a small heart in the title, above the others,
 that sorts: favorites first, then last (`TableModel.sort_by_mark`, by
 `mark_key(item)`), the rows of one mark in the order they had, until a title is
 clicked. On a `ThumbGrid` the title column's `MarkCell` draws the heart under

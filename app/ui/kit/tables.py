@@ -1189,7 +1189,7 @@ class RowDelegate(QStyledItemDelegate):
         if table.spins(row):
             # A spinner or a sweeping bar moves every frame: no tile would last.
             self._paint_whole(painter, QRect(x, y, width, height), model, item, values, spans,
-                              fill, edge, focused, faded)
+                              fill, edge, focused, faded, tile=False)
             return
         looks = tuple(self._look(row, c, value) for c, value in enumerate(values)
                       if isinstance(value, (ButtonCell, ButtonsCell, MarkCell)))
@@ -1262,11 +1262,16 @@ class RowDelegate(QStyledItemDelegate):
         self._font = None
 
     def _paint_whole(self, painter: QPainter, rect: QRect, model: TableModel, item,
-                     values: Sequence, spans, fill, edge, focused: bool, faded) -> None:
-        """The row as it always was drawn: its ground, then each cell."""
+                     values: Sequence, spans, fill, edge, focused: bool, faded, *,
+                     tile: bool = True) -> None:
+        """The row as it always was drawn: its ground, then each cell. `tile` False:
+        straight onto the view, over what lies under the table."""
         self._font = None               # a tile is a painter of its own
         if fill:
             painter.fillRect(rect, self.colour(fill))
+        for c, value in enumerate(values):
+            if isinstance(value, MarkCell) and marks.is_on(value.mark) and spans[c][1] > 0:
+                self._paint_wash(painter, c, rect, fill if tile else None, bool(edge), faded)
         if edge:
             painter.fillRect(rect.x(), rect.y(), theme.TABLE_SELECT_EDGE, rect.height(),
                              self.colour(edge))
@@ -1281,8 +1286,6 @@ class RowDelegate(QStyledItemDelegate):
             left, width = spans[c]
             if width > 0:
                 lit = isinstance(values[c], MarkCell) and marks.is_on(values[c].mark)
-                if lit:
-                    self._paint_wash(painter, c, top, height, bool(edge))
                 self.paint_cell(painter, left, top, width, height, model, item, c, column,
                                 values[c])
                 if lit and faded is not None:
@@ -1291,17 +1294,23 @@ class RowDelegate(QStyledItemDelegate):
             painter.setOpacity(1.0)
         self._font = self._faded = None
 
-    def _paint_wash(self, painter: QPainter, c: int, top: float, height: float,
-                    edged: bool) -> None:
-        """A favorite's light: across its cell, or, on a row whose own edge says
-        something (selected, a tone), from the heart on."""
+    def _paint_wash(self, painter: QPainter, c: int, rect: QRect, fill: str | None, edged: bool,
+                    faded: float | None) -> None:
+        """A favorite's light, in place of the row's `fill` under it (over it,
+        when None): across its cell, or, on a row whose own edge says something
+        (selected, a tone), from the heart on."""
         left, width = self._table.cell_span(c)
         if edged:
             start = self._table.mark_left(c)
             left, width = start, left + width - start
-        painter.drawPixmap(QPointF(left, top), marks.wash_pixmap(
-            width, height, theme.MARK_WASH_EDGED if edged else theme.MARK_WASH,
-            theme.MARK_WASH_IN_EDGED if edged else theme.MARK_WASH_IN if c else 0, self._dpr))
+        if fill:
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.drawPixmap(QPointF(left, rect.y()), marks.wash_pixmap(
+            width, rect.height(), theme.MARK_WASH_EDGED if edged else theme.MARK_WASH,
+            theme.MARK_WASH_IN_EDGED if edged else theme.MARK_WASH_IN if c else 0, self._dpr,
+            fill, 1.0 if faded is None else faded))
+        if fill:
+            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
 
     def paint_group(self, painter: QPainter, rect: QRectF, group: Group | None, note: str) -> None:
         if group is None:
@@ -1653,7 +1662,7 @@ class TableHeader(QHeaderView):
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(theme.color("surface.washHover"))
+            painter.setBrush(theme.color("surface.press"))
             painter.drawRoundedRect(box, theme.R_MD, theme.R_MD)
             painter.restore()
         glyph, arrow = theme.MARK_SORT[1], theme.TABLE_SORT_ICON
@@ -1935,7 +1944,8 @@ class Table(QTableView):
 
     def _model_reset(self) -> None:
         self._hover = -1
-        self._hot_button = self._pressed_button = None
+        self._set_hot_button(None)
+        self._pressed_button = None
         self._marks.stop()
         self._rows_for_key = {}
         self._resize_rows()
@@ -2382,11 +2392,11 @@ class Table(QTableView):
             return "default"
         return "pressed" if self._hot_button == self._pressed_button else "hover"
 
-    def play_mark(self, item_index: int, how: str) -> None:
+    def play_mark(self, row: int, how: str) -> None:
         """Play a change of a row's heart: `add`, `remove`, or `refused` for one
-        Steam did not keep. `item_index` is the view's row, as `action_clicked`
-        gives it; the model already says the new state. Instant with motion off."""
-        self._marks.play(item_index, how)
+        Steam did not keep. `row` is the view's, as `action_clicked` gives it; the
+        model already says the new state. Instant with motion off."""
+        self._marks.play(row, how)
 
     def mark_change(self, row: int) -> tuple[str, float] | None:
         """(how, ms since it began) while a row's heart plays, else None."""

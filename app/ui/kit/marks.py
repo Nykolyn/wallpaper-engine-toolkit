@@ -7,7 +7,7 @@ What a mark says is one of the favorites service's states, a plain string:
 before the value shown. Each has a shape of its own, so none needs its colour:
 full, hollow, dotted, an arc round it, a "!" on it.
 
-Everything here is a picture made once and copied after. An animation is two
+Everything at rest is a picture made once and copied after. An animation is two
 tiles of the row (`blend`: the look it had, the look it gets) and the heart's
 prepared `frames`; `MarkPlayer` is the timer that asks for the few repaints.
 """
@@ -17,8 +17,10 @@ import math
 import time
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtCore import QByteArray, QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
@@ -44,6 +46,10 @@ def tip(state: str) -> str:
     """What the mark's tool tip says where the page has nothing better."""
     if state == "unknown":
         return "Not known yet: Steam's list has not been read"
+    if state.startswith("saving"):
+        return "Saving to Steam…"
+    if state.startswith("refused"):
+        return "Steam refused the last change. Click to try again"
     return "Remove from favorites" if is_on(state) else "Add to favorites"
 
 
@@ -60,7 +66,8 @@ _marks: dict[tuple, QPixmap] = {}
 _frames: dict[tuple, list[QPixmap]] = {}
 _edges: dict[tuple, QPixmap] = {}
 _washes: dict[tuple, QPixmap] = {}
-WASHES = 8              # kept: a table shows two or three, a resized one leaves its old widths
+_lights: dict[tuple, QPixmap] = {}
+WASHES = 12             # kept: a table shows about four, a resized one leaves its old widths
 
 
 def _blank(width: float, height: float, dpr: float) -> QPixmap:
@@ -88,7 +95,9 @@ def _paint_mark(painter: QPainter, centre: QPointF, state: str, look: str) -> No
     box = QRectF(centre.x() - theme.MARK / 2, centre.y() - theme.MARK / 2, theme.MARK, theme.MARK)
     if hot:
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.color("surface.washHover"))
+        # A dark chip where buttons have a light one: a light one on a lit, hovered
+        # row leaves the heart 2.2:1.
+        painter.setBrush(theme.color("surface.press"))
         painter.drawRoundedRect(box, theme.R_MD, theme.R_MD)
     _heart(painter, centre, "favorite" if on or hot else "favorite.off", full=on and state != "lit",
            scale=theme.MARK_PRESSED if look == "pressed" and hot else 1.0, dotted=state == "unknown")
@@ -139,25 +148,77 @@ def thumb_edge(box: tuple[int, int, int], dpr: float) -> QPixmap:
 
 
 def wash_pixmap(width: float, height: float, stops: Sequence[tuple[float, float]], rise: float,
-                dpr: float) -> QPixmap:
-    """The light behind a favorite's name, laid over the ground its row has;
-    `rise` px to reach its strength where it does not start at the row's own
-    edge. Every row of a table has one size of it, so it is made once: a
-    gradient painted per row cost scrolling a dozen calls into Qt."""
-    key = (width, height, stops, rise, round(dpr, 3))
+                dpr: float, ground: str | None = None, strength: float = 1.0) -> QPixmap:
+    """The light behind a favorite's name, `strength` of it, on `ground` (a
+    colour token, the row's fill); `rise` px to reach full strength where it does
+    not start at the row's own edge. Every row of a table has one size of it, so
+    it is made once: a gradient painted per row cost scrolling a dozen calls into
+    Qt."""
+    key = (width, height, stops, rise, round(dpr, 3), ground, strength)
     found = _washes.get(key)
     if found is None:
         if len(_washes) >= WASHES:
             _washes.clear()
         found = _washes[key] = _blank(max(1, width), height, dpr)
-        gradient = QLinearGradient(0, 0, max(1, width), 0)
+        gradient = QLinearGradient(0, 0, found.width(), 0)
         if rise:
             first, *rest = stops
             stops = ((0.0, 0.0), (min(rise / max(1, width), 0.4), first[1]), *rest)
         for position, alpha in stops:
-            gradient.setColorAt(position, theme.color("favorite", alpha))
+            gradient.setColorAt(position, theme.color("favorite.light", alpha * strength))
+        strip = QPixmap.fromImage(_dithered(gradient, found.width(), ground))
         painter = QPainter(found)
-        painter.fillRect(QRectF(0, 0, width, height), QBrush(gradient))
+        painter.scale(1 / dpr, 1 / dpr)
+        painter.drawTiledPixmap(found.rect(), strip)
+        painter.end()
+    return found
+
+
+_NOISE = 64             # px: the side of the noise's tile
+_noise: QImage | None = None
+
+
+def _dithered(gradient: QLinearGradient, width: int, ground: str | None) -> QImage:
+    """A gradient across `width` device pixels, _NOISE of them high. A light this
+    faint has some forty steps of alpha in eight bits, and its red, green and blue
+    step in different places: wide bands with a cast of their own. So it is drawn
+    in sixteen bits, its ground with it, noise of less than one step is added, and
+    the high bytes are kept."""
+    global _noise
+    if _noise is None:
+        levels = bytearray()
+        for y in range(_NOISE):
+            for x in range(_NOISE):     # interleaved gradient noise: even, and no pattern
+                level = int(256 * (52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1) % 1))
+                levels += bytes((level, 0)) * 4
+        _noise = QImage(bytes(levels), _NOISE, _NOISE, _NOISE * 8,
+                        QImage.Format_RGBA64_Premultiplied).copy()
+    deep = QImage(width, _NOISE, QImage.Format_RGBA64_Premultiplied)
+    deep.fill(theme.color(ground) if ground else Qt.transparent)
+    painter = QPainter(deep)
+    painter.fillRect(deep.rect(), QBrush(gradient))
+    painter.setCompositionMode(QPainter.CompositionMode_Plus)
+    painter.fillRect(deep.rect(), QBrush(_noise))
+    painter.end()
+    high = bytes(deep.constBits())[1::2]
+    return QImage(high, width, _NOISE, width * 4, QImage.Format_RGBA8888_Premultiplied).copy()
+
+
+def card_light(side: int, foot: float, radius: int, dpr: float) -> QPixmap:
+    """The light under a card's preview, `side` px wide: `foot` px down from the
+    preview, and up beside its round corners."""
+    key = (side, foot, radius, round(dpr, 3))
+    found = _lights.get(key)
+    if found is None:
+        found = _lights[key] = _blank(side, radius + foot, dpr)
+        shape, preview = QPainterPath(), QPainterPath()
+        shape.addRoundedRect(QRectF(0, -side, side, side + radius + foot), radius, radius)
+        preview.addRoundedRect(QRectF(0, radius - side, side, side), radius, radius)
+        painter = QPainter(found)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillPath(shape.subtracted(preview), Qt.black)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        painter.drawPixmap(0, 0, wash_pixmap(side, radius + foot, theme.MARK_WASH_CARD, 0, dpr))
         painter.end()
     return found
 
@@ -228,11 +289,33 @@ def paint_heart_frame(painter: QPainter, centre: QPointF, how: str, ms: float, d
     painter.drawPixmap(QPointF(centre.x() - half, centre.y() - half), picture)
 
 
-def spread(area: QRectF, centre: float, ms: float) -> QRectF:
-    """How far the light of an added favorite has come, out from the heart."""
-    t = _EASE.valueForProgress(min(1.0, ms / DURATIONS["add"]))
-    left = centre + (area.left() - centre) * t
-    return QRectF(left, area.top(), (area.right() - centre) * t + centre - left, area.height())
+def spread(left: float, right: float, centre: float, ms: float) -> QBrush:
+    """How far the light of an added favorite has come between `left` and
+    `right`, out from the heart, as a mask: opaque where it is, fading over
+    MARK_FRONT at its front."""
+    front = theme.MARK_FRONT
+    t = max(0.01, _EASE.valueForProgress(min(1.0, ms / DURATIONS["add"])))
+    before, after = (centre - left + front) * t, (right - centre + front) * t
+    across = before + after
+    full = QColor(0, 0, 0, round(255 * min(1.0, max(before, after) / front)))
+    mask = QLinearGradient(centre - before, 0, centre + after, 0)
+    mask.setColorAt(0.0, Qt.transparent)
+    mask.setColorAt(min(before, front) / across, full)
+    mask.setColorAt(1 - min(after, front) / across, full)
+    mask.setColorAt(1.0, Qt.transparent)
+    return QBrush(mask)
+
+
+def reveal(light: QPixmap, centre: float, ms: float) -> QPixmap:
+    """`light` as far as it has spread from `centre`."""
+    shown = QPixmap(light)
+    size = light.deviceIndependentSize()
+    painter = QPainter(shown)
+    painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+    painter.fillRect(QRectF(0, 0, size.width(), size.height()),
+                     spread(0, size.width(), centre, ms))
+    painter.end()
+    return shown
 
 
 def fade(how: str, ms: float) -> float:
@@ -251,22 +334,27 @@ def ends(how: str, on: bool) -> tuple[str, str]:
 def blend(before: QPixmap, after: QPixmap, area: QRectF, centre: QPointF, how: str, ms: float,
           on: bool = False) -> QPixmap:
     """A row between two looks, in the cell `area` alone. The new look replaces
-    the old (Source) rather than lying over it: both are translucent, and twice
-    a hovered row's ground would flash."""
+    the old rather than lying over it: both are translucent, and twice a hovered
+    row's ground would flash."""
     row = QPixmap(before)
     dpr = before.devicePixelRatio()
+    # Whole pixels, so that the cell is copied, and only what the row has of it.
+    left, right = max(0, round(area.left() * dpr)), min(row.width(), round(area.right() * dpr))
+    if right <= left:
+        return row
+    cell = QRect(left, 0, right - left, row.height())
+    part = QRectF(left / dpr, 0, cell.width() / dpr, cell.height() / dpr)
     painter = QPainter(row)
-    painter.setCompositionMode(QPainter.CompositionMode_Source)
-    part = area
     if how == "add":
-        part = spread(area, centre.x(), ms)
+        painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+        painter.fillRect(part, spread(part.left(), part.right(), centre.x(), ms))
+        painter.setCompositionMode(QPainter.CompositionMode_Plus)
+        painter.drawPixmap(part.topLeft(), reveal(after.copy(cell), centre.x() - part.left(), ms))
     else:
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.setOpacity(fade(how, ms))
-    left, right = round(part.left() * dpr), round(part.right() * dpr)     # whole pixels: a copy
-    source = QRectF(left, 0, right - left, after.height())
-    painter.drawPixmap(QRectF(left / dpr, 0, source.width() / dpr, source.height() / dpr), after,
-                       source)
-    painter.setOpacity(1.0)
+        painter.drawPixmap(part, after, QRectF(cell))
+        painter.setOpacity(1.0)
     painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
     paint_heart_frame(painter, centre, how, ms, dpr, on)
     painter.end()

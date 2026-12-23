@@ -97,12 +97,35 @@ for token in ("text.hi", "text.body", "text.mid"):
 check("text.onAccent on the accent fill is legible",
       theme.contrast(theme.color("text.onAccent"), theme.color("accent")) >= 4.5)
 
-# A favorite's name lies on its own light, over the ground its row has at rest
-# (under the pointer every tone gives up some, text.lo too). A dimmed row dims
-# its light with it.
+# A favorite's heart, on every ground it is painted on: the panel's glass from its
+# middle to its lightest corner, the row's own fill, the light, and the chip under
+# the pointer. 3:1, as for any graphic that says something.
+glass_top = theme.composite(theme.parse(theme.GRADIENTS["surface.glass"][0][1]), "bg.solid")
+CHIP = "surface.press"
+for panel, base in (("mid-panel", ground), ("the panel's top", glass_top)):
+    for fill in (None, "surface.zebra", "surface.raised", "accent.soft"):
+        row = base if fill is None else theme.composite(fill, base)
+        lit, card = (theme.composite(theme.color("favorite.light", wash[0][1]), row)
+                     for wash in (theme.MARK_WASH, theme.MARK_WASH_CARD))
+        seen = {"full": ("favorite", lit), "full, pointer on it": ("favorite", theme.composite(CHIP, lit)),
+                "full, on a card": ("favorite", card),
+                "full, on a card, pointer on it": ("favorite", theme.composite(CHIP, card)),
+                "hollow": ("favorite.off", row),
+                "hollow, pointer on it": ("favorite", theme.composite(CHIP, row))}
+        ratios = {name: theme.contrast(theme.color(tone), under) for name, (tone, under) in seen.items()}
+        low = min(ratios, key=ratios.get)
+        check(f"every heart is 3:1 or better on {fill or 'a plain row'}, {panel} "
+              f"({low}: {ratios[low]:.2f})", ratios[low] >= 3)
+header = theme.composite("surface.header", glass_top)
+check("so is the header's, sorting and under the pointer",
+      theme.contrast(theme.color("favorite"), header) >= 3
+      and theme.contrast(theme.color("favorite"), theme.composite(CHIP, header)) >= 3)
+
+# Its name lies on the light, over the ground its row has at rest (under the
+# pointer every tone gives up some, text.lo too). A dimmed row dims its light.
 for under in (None, "surface.zebra", "accent.soft"):
     row = ground if under is None else theme.composite(under, ground)
-    lit, dimmed = (theme.composite(theme.color("favorite", theme.MARK_WASH[0][1] * part), row)
+    lit, dimmed = (theme.composite(theme.color("favorite.light", theme.MARK_WASH[0][1] * part), row)
                    for part in (1.0, theme.DIM_OPACITY))
     name = theme.color("favorite.name")
     check(f"a favorite's name is legible on its light over {under or 'the panel'}",
@@ -112,10 +135,7 @@ for under in (None, "surface.zebra", "accent.soft"):
     check("the quieter line under it reads as well as on a row without the light",
           theme.contrast(theme.color("text.mid"), lit)
           >= min(4.5, theme.contrast(theme.color("text.lo"), row)))
-    check("the heart stands out, full and hollow (3:1, a graphic)",
-          theme.contrast(theme.color("favorite"), lit) >= 3
-          and theme.contrast(theme.color("favorite.off"), row) >= 3)
-card = theme.composite(theme.color("favorite", theme.MARK_WASH_CARD[0][1]), ground)
+card = theme.composite(theme.color("favorite.light", theme.MARK_WASH_CARD[0][1]), ground)
 check("both lines are legible on a favorite's card",
       theme.contrast(theme.color("favorite.name"), card) >= 4.5
       and theme.contrast(theme.color("text.mid"), card) >= 4.5)

@@ -238,6 +238,12 @@ check("the tool tip says what a click does, or the page's own words",
       [tip_at(view, mark_at(r)) for r in (0, 1, 3)]
       == ["Add to favorites", "Remove from favorites", "Kept by the Toolkit"]
       and "not known" in tip_at(view, mark_at(2)).lower())
+check("and what became of a change", marks.tip("saving-on") == marks.tip("saving-off") == "Saving to Steam…"
+      and marks.tip("refused-on") == marks.tip("refused-off")
+      == "Steam refused the last change. Click to try again")
+QTest.mouseMove(view, mark_at(0))
+model.set_rows(model.items())
+check("a model reset takes the hand away", view.cursor().shape() == Qt.ArrowCursor)
 
 print("-- Ctrl+D --")
 table.setFocus()
@@ -340,6 +346,33 @@ check("a favorite's preview keeps its edge while a GIF plays in it", edge[0] != 
       and edge[1] == theme.color("favorite"))
 table._frame_images.clear()
 
+wash = marks.wash_pixmap(400, 64, theme.MARK_WASH, 0, 1.0).toImage()
+off_by = []
+for x in range(4, 400, 12):
+    at = (x + 0.5) / 400
+    ideal = 255 * (0.2 - 0.05 * at / 0.45 if at < 0.45 else 0.15 * (1 - at) / 0.55)
+    off_by.append(abs(sum(wash.pixelColor(x, y).alpha() for y in range(64)) / 64 - ideal))
+check(f"the light has no steps: a column is on average what it should be (off by {max(off_by):.2f})",
+      max(off_by) < 0.35)
+check("and it is made once for its size",
+      marks.wash_pixmap(400, 64, theme.MARK_WASH, 0, 1.0)
+      is marks.wash_pixmap(400, 64, theme.MARK_WASH, 0, 1.0))
+
+table._hover_to(0)
+model.items()[0]["mark"] = "on"
+view.update()
+app.processEvents()
+as_tile = host.grab().toImage()
+table.set_spinning([0])
+app.processEvents()
+spun = host.grab().toImage()
+table.set_spinning([])
+table._hover_to(-1)
+model.items()[0]["mark"] = "off"
+apart = max(abs(a - b) for x in range(0, 500, 7) for a, b in zip(
+    as_tile.pixelColor(x, 3).getRgb(), spun.pixelColor(x, 3).getRgb()))
+check(f"a lit row drawn straight on the view keeps what lies under it (off by {apart})", apart <= 3)
+
 print("-- motion --")
 model.set_rows(rows("off", "on", "unknown", "off", "on"))
 app.processEvents()
@@ -381,6 +414,30 @@ faint.fill(QColor(200, 0, 0, 100))
 mixed = marks.blend(faint, faint, QRectF(0, 0, 40, 10), QPointF(400, 5), "remove", 80.0).toImage()
 check("a translucent ground stays as faint while one look turns into the other",
       abs(mixed.pixelColor(20, 5).alpha() - 100) <= 2 and mixed.devicePixelRatio() == 1.5)
+
+def jump(image: QImage, y: int, start: int, end: int) -> int:
+    """The greatest step from one pixel to the next along a line."""
+    line = [image.pixelColor(x, y).alpha() for x in range(start, end)]
+    return max(abs(a - b) for a, b in zip(line, line[1:]))
+
+
+plain, light = (QPixmap(500, 40) for _ in range(2))
+plain.fill(Qt.transparent)
+light.fill(QColor(255, 134, 176, 51))
+steps = [jump(marks.blend(plain, light, QRectF(-30, 0, 530, 40), QPointF(100, 20), "add", ms).toImage(),
+              2, 0, 500) for ms in (16, 48, 96, 160, 240)]
+check(f"the light spreads with a soft front, not an edge {steps}", max(steps) <= 3)
+
+for state in ("refused-off", "refused-on"):
+    model.items()[0]["mark"] = state
+    view.update()
+    app.processEvents()
+    rest = grab(view)
+    table.play_mark(0, "refused")
+    wait(90)
+    check(f"{state}: the heart shakes", player.running and grab(view) != rest)
+    check("and comes to rest", wait_for(lambda: not player.running, 1000) and grab(view) == rest)
+model.items()[0]["mark"] = "off"
 
 table.play_mark(0, "add")
 model.set_rows(rows("on", "on", "unknown", "off", "on"))
@@ -444,11 +501,12 @@ app.processEvents()
 header = table.horizontalHeader()
 heart = QPoint(mark_at(0).x(), header.height() // 2)
 title = QPoint(round(table.column_spans()[0][0]) + 5, header.height() // 2)
-table.selectRow(model.row_of_item(3))
+table.setCurrentIndex(model.index(model.row_of_item(3), 0))
 quiet = grab(header.viewport())
 QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=heart)
 check("the header's heart sorts favorites first, the selection kept",
-      names(model) == [1, 4, 2, 0, 3] and [i["name"] for i in table.selected_items()] == ["Harbour 3"])
+      names(model) == [1, 4, 2, 0, 3] and [i["name"] for i in table.selected_items()] == ["Harbour 3"]
+      and model.item_at(table.currentIndex().row())["name"] == "Harbour 3")
 check("and lights up", grab(header.viewport()) != quiet)
 QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=heart)
 check("again, favorites last", names(model) == [0, 3, 2, 1, 4])
@@ -462,6 +520,36 @@ numbered_table.setModel(numbered)
 numbered.sort_by_mark(Qt.AscendingOrder)
 numbered_table._header_clicked(0)
 check("the column that is the order given undoes a sort by the mark", numbered.mark_order() is None)
+
+print("-- a big preview, scrolled sideways --")
+theme.THUMB["row"] = (250, 250, 8)
+wide = Rows([Column("Size", 300), Column("Wallpaper", None, thumb="row", min_width=420, mark=True)],
+            rows("off", "on"))
+wide.cell = lambda item, c: MarkCell(item["name"], mark=item["mark"]) if c else "7"
+wide_host = Host(520, 560)
+wide_host.column.addWidget(wide_table := Table())
+wide_table.setModel(wide)
+host.hide()
+wide_host.show()
+app.processEvents()
+wide_table.horizontalScrollBar().setValue(wide_table.horizontalScrollBar().maximum())
+app.processEvents()
+shifted = wide_table.horizontalScrollBar().value()
+content = 300 + theme.TABLE_PAD + theme.TABLE_GAP // 2 + theme.TABLE_GAP - theme.TABLE_GAP // 2
+at = QPoint(round(content + 250 + theme.MARK_GAP[0] + theme.MARK / 2 - shifted), 131)
+clicks = Clicks(wide_table)
+QTest.mouseClick(wide_table.viewport(), Qt.LeftButton, pos=at)
+check(f"the click finds the heart beside a 250 px preview, scrolled {shifted} px",
+      shifted > 0 and clicks.take() == [("action_clicked", 0, 1, "favorite")])
+picture = grab(wide_table.viewport())
+check("which is drawn there", picture.pixelColor(at + QPoint(0, 6)).alpha() > 100
+      or picture.pixelColor(at + QPoint(0, 5)).alpha() > 100)
+wide.items()[0]["mark"] = "on"
+wide_table.play_mark(0, "add")
+wait(60)
+grab(wide_table.viewport())
+check("and it plays there", wide_table._marks.running)
+wide_host.hide()
 
 print("-- the grid --")
 host.hide()             # it lies under the grid, and would get the pointer
@@ -517,8 +605,19 @@ check("and stops by itself, over that card alone",
       wait_for(lambda: not grid._marks.running, 1500) and (app.processEvents() or True)
       and len(watch.areas) >= 4 and all(card.contains(a) for a in watch.areas))
 check("landing on the card as it is drawn at rest", grab(gview) == lit)
+model.items()[0]["mark"] = "refused-off"
+gview.update()
+app.processEvents()
+rest = grab(gview)
+grid.play_mark(0, "refused")
+wait(90)
+check("a refused change shakes the card's heart", grid._marks.running and grab(gview) != rest)
+check("and comes to rest too", wait_for(lambda: not grid._marks.running, 1000)
+      and grab(gview) == rest)
+grid._set_hot_mark(0)
 grid.play_mark(0, "remove")
 model.set_rows(rows("on", "on"))
+check("the hand goes with the model's reset", gview.cursor().shape() == Qt.ArrowCursor)
 check("a model reset ends it there too", not grid._marks.running)
 animations.ENABLED = False
 grid.play_mark(0, "add")

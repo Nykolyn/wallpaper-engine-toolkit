@@ -64,6 +64,7 @@ edited in place, with the pull request added to `source`.
 | 2026-12-01 | [Cleaner unsubscribes 50 at a time, and asks again for what Steam kept](2026-12-01-cleaner-unsubscribe-batches.md) | engine, steam |
 | 2026-12-11 | [Read both Wallpaper Engine layouts, the 2.8 one and the 2.9 one](2026-12-11-wallpaper-engine-2-9-layouts.md) | engine, tracker |
 | 2026-12-20 | [Saved timers from before the boot are removed at logon](2026-12-20-stale-saved-timers.md) | engine, tracker |
+| 2026-12-23 | [The favorite's heart keeps 3:1 on every ground, over the mock-up's exact tones](2026-12-23-heart-contrast.md) | ui |
 
 Longer design write-ups that led to some of these are in
 [`superpowers/specs`](../superpowers/specs/) and their build plans in

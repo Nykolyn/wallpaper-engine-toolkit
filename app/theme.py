@@ -122,13 +122,16 @@ TOKENS: dict[str, str] = {
     "danger.line": "rgba(255,107,107,.45)",
     "info.line": "rgba(127,178,255,.40)",
 
-    # A favorite: its heart and the edge of its preview, its name, and a control
-    # that shows favorites only. `favorite.off` is the hollow heart of the rest.
-    "favorite": "#FF86B0",
+    # A favorite: its heart and the edge of its preview, the light behind its name,
+    # the name, and a control that shows favorites only. `favorite.off` is the
+    # hollow heart of the rest. The two hearts are a step lighter than the mock-up
+    # drew them, to stay 3:1 on a row under the pointer (test_theme.py).
+    "favorite": "#FF92B8",
+    "favorite.light": "#FF86B0",
     "favorite.name": "#FFD3E2",
     "favorite.soft": "rgba(255,134,176,.16)",
     "favorite.line": "rgba(255,134,176,.6)",
-    "favorite.off": "#8590A5",
+    "favorite.off": "#98A1B3",
 
     # the log console
     "console.text": "#D3D9E3",
@@ -824,12 +827,13 @@ MARK_BANG = 12           # the "!" of a change Steam refused
 MARK_SHAKE = 3           # how far that shakes the mark, each way
 MARK_NAME_DIM = 0.75     # a favorite's name on a dimmed row, over DIM_OPACITY
 MARK_SORT = (36, 13)     # the header's heart that sorts: its button, the heart
-# The light behind a favorite's name: (where across the cell, `favorite` at this opacity)
+# The light behind a favorite's name: (where across the cell, `favorite.light` at this opacity)
 MARK_WASH = ((0.0, 0.2), (0.45, 0.15), (1.0, 0.0))
 MARK_WASH_EDGED = ((0.0, 0.2), (1.0, 0.0))      # on a row with an edge of its own, from the mark
-MARK_WASH_CARD = ((0.0, 0.24), (1.0, 0.08))
+MARK_WASH_CARD = ((0.0, 0.2), (1.0, 0.08))
 MARK_WASH_IN = 40        # px it takes to rise where it does not begin at the row's own edge
 MARK_WASH_IN_EDGED = 24
+MARK_FRONT = 80          # px over which the light's front fades while it spreads
 
 LIST_ROW_PAD = (8, 11)
 LIST_ROW_GAP = 11

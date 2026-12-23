@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from PySide6.QtCore import QEvent, QModelIndex, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFontMetricsF, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QEvent, QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFontMetricsF, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QToolTip, QWidget,
 )
@@ -101,21 +101,14 @@ class _CardDelegate(QStyledItemDelegate):
         if not strength:
             return
         _, side, radius = theme.THUMB[SIZE]
-        lit = QRectF(rect.left() + PAD, rect.top() + PAD, side, rect.height() - PAD - theme.SP_2)
-        area = lit.adjusted(0, side - radius, 0, 0)
-        shape, preview = QPainterPath(), QPainterPath()
-        shape.addRoundedRect(lit, radius, radius)
-        preview.addRoundedRect(QRectF(lit.topLeft(), QSize(side, side)), radius, radius)
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setClipPath(shape.subtracted(preview))
+        light = marks.card_light(side, rect.height() - PAD - side - theme.SP_2, radius,
+                                 self.grid.devicePixelRatioF())
         if how == "add":
-            painter.setClipRect(marks.spread(area, mark_box(rect).center().x(), ms),
-                                Qt.IntersectClip)
-        painter.setOpacity(painter.opacity() * strength)
-        painter.drawPixmap(area.topLeft(), marks.wash_pixmap(
-            area.width(), area.height(), theme.MARK_WASH_CARD, 0, self.grid.devicePixelRatioF()))
-        painter.restore()
+            light = marks.reveal(light, mark_box(rect).center().x() - rect.left() - PAD, ms)
+        faded = painter.opacity()
+        painter.setOpacity(faded * strength)
+        painter.drawPixmap(QPointF(rect.left() + PAD, rect.top() + PAD + side - radius), light)
+        painter.setOpacity(faded)
 
     def _mark(self, painter: QPainter, row: int, cell: MarkCell, rect: QRectF) -> None:
         """The card's heart. Leaves the painter dimmed as the words are."""
@@ -194,7 +187,8 @@ class ThumbGrid(QListView):
 
     def _rows_changed(self, *_args) -> None:
         self._marks.stop()
-        self._hot_mark = self._pressed_mark = -1
+        self._set_hot_mark(-1)
+        self._pressed_mark = -1
         model = self.model()
         groups = set(model.group_rows())
         for row in range(model.rowCount()):
