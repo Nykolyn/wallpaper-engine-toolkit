@@ -44,6 +44,7 @@ def run() -> tuple[bool, str]:
                         ("app.engines.rotator.runner",
                          "a rotation's steps, stop, retry and run_meta.json"),
                         ("app.engines.multipliers", "persistent wallpaper multipliers and quota accounting"),
+                        ("app.engines.favorites", "favorite marks, one file for the window and the tray"),
                         ("app.engines.library_index",
                          "titles, sizes and authors of the reserve's folders"),
                         ("PySide6.QtSvg", "icons"),

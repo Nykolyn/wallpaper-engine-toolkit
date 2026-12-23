@@ -1,0 +1,145 @@
+"""The favorites store: local and Workshop marks, Steam's cached list, one file for two processes."""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+TMP = Path(tempfile.mkdtemp(prefix="favorites_test_"))
+os.environ["WALLPAPER_TOOLKIT_DATA"] = str(TMP / "data")
+(TMP / "data").mkdir()
+
+from app.engines.favorites import FavoritesStore                          # noqa: E402
+
+WORKSHOP = "X:/steam/steamapps/workshop/content/431960/123"
+COPY = "X:/reserve/123"
+
+
+def store(tag):
+    return FavoritesStore(TMP / tag / "favorites.sqlite")
+
+
+def test_missing_file_is_empty():
+    s = store("missing")
+    seen = s.snapshot()
+    assert seen.steam is None and seen.read_at is None and seen.problem == ""
+    assert seen.value(WORKSHOP) is None and seen.value("X:/reserve/a") is False
+    assert not s.imported() and not s.path.exists()
+    assert FavoritesStore().path == TMP / "data" / "favorites.sqlite"
+
+
+def test_local_follows_moves_and_protected():
+    s = store("local")
+    empty = s.stamp()
+    s.set_local("[protected] A", True)
+    assert s.stamp() != empty
+    seen = s.snapshot()
+    assert seen.is_local("a") and seen.value("Y:/myprojects/a") is True
+    assert seen.value(Path("X:/reserve/[Protected] A")) is True
+    s.set_local("a", False)
+    assert not s.snapshot().is_local("[protected] A")
+
+
+def test_copy_and_workshop_are_separate():
+    s = store("separate")
+    s.replace_steam(["123"], time.time())
+    assert s.snapshot().value(WORKSHOP) is True and s.snapshot().value(COPY) is False
+    s.set_steam("123", False)
+    s.carry(True, COPY)
+    assert s.snapshot().value(WORKSHOP) is False and s.snapshot().value(COPY) is True
+    s.carry(False, COPY)
+    assert s.snapshot().value(COPY) is False
+
+
+def test_never_read_is_not_empty():
+    s = store("never")
+    s.set_steam("123", True)
+    assert s.snapshot().steam is None and s.snapshot().value(WORKSHOP) is None
+    before = time.time()
+    time.sleep(0.05)
+    started = time.time()
+    s.replace_steam([], started)
+    seen = s.snapshot()
+    assert seen.steam == frozenset() and seen.value(WORKSHOP) is False
+    assert before < seen.read_at == started
+
+
+def test_click_during_read_wins():
+    s = store("click")
+    s.set_steam("1", True)                      # before the read: the list already knows
+    time.sleep(0.05)
+    started = time.time()
+    s.set_steam("2", True)
+    s.set_steam("3", False)
+    s.replace_steam(["3", "4"], started)
+    assert s.snapshot().steam == {"2", "4"}
+    time.sleep(0.05)
+    s.replace_steam(["3"], time.time())          # a later read is newer than those clicks
+    assert s.snapshot().steam == {"3"}
+
+
+def test_gone_wins_over_list():
+    s = store("gone")
+    s.set_gone("123", True)
+    assert s.snapshot().value(WORKSHOP) is True  # known even though the list was never read
+    s.replace_steam(["123"], time.time())
+    s.set_gone("123", False)
+    assert s.snapshot().gone == {"123": False} and s.snapshot().value(WORKSHOP) is False
+
+
+def test_unreadable_file_is_kept():
+    garbage, newer = store("garbage"), store("newer")
+    garbage.path.parent.mkdir()
+    garbage.path.write_bytes(b"not a database " * 100)
+    newer.set_local("a", True)
+    conn = sqlite3.connect(newer.path)
+    conn.execute("PRAGMA user_version = 2")
+    conn.close()
+    for s in (garbage, newer):
+        before = s.path.read_bytes()
+        seen = s.snapshot()
+        assert seen.problem and seen.steam is None and not seen.local
+        for write in (lambda: s.set_local("b", True), lambda: s.set_steam("1", True),
+                      lambda: s.set_gone("1", True), lambda: s.replace_steam(["1"], 0),
+                      lambda: s.carry(True, COPY), lambda: s.import_copies(["b"]),
+                      s.imported):
+            try:
+                write()
+                raise AssertionError("an unreadable file was accepted")
+            except OSError as err:
+                assert "favorites.sqlite" in str(err)
+        assert s.path.read_bytes() == before
+
+
+def test_two_processes_keep_both():
+    s = store("two")
+    code = ("import sys; from app.engines.favorites import FavoritesStore\n"
+            "s = FavoritesStore(sys.argv[1])\n"
+            "for i in range(50): s.set_local(sys.argv[2] + str(i), True)")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(s.path), tag], cwd=ROOT)
+            for tag in ("window", "tray")]
+    assert [run.wait(60) for run in runs] == [0, 0]
+    assert len(s.snapshot().local) == 100
+
+
+def test_import_once():
+    s = store("import")
+    s.import_copies(iter(["A", "b"]))
+    assert s.imported() and s.snapshot().local == {"a", "b"}
+    s.set_local("a", False)
+    s.import_copies(["a", "c"])
+    assert s.snapshot().local == {"b"}
+
+
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        test()
+shutil.rmtree(TMP)                              # also fails on a connection left open
+print("PASS favorites store: local and Workshop marks, clicks during a read, unreadable files")

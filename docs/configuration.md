@@ -27,6 +27,7 @@ data/
 ├── suite.json              Creator, Review and Tracker settings
 ├── config.json             the Rotator's five settings
 ├── multipliers.json        Persistent multipliers and cycle baseline
+├── favorites.sqlite        favorites of local copies, Steam's favorites as last read
 ├── history.json            one record per rotation run
 ├── history_backup/         the history as it was after each of the last 30 saves
 ├── run_meta.json           what each run did beyond its record: result, times, failures by step
@@ -243,6 +244,7 @@ have.
 | `data/tracker.json` | the only record of what has been shown |
 | `data/history.json` and `data/history_backup/` | successful selections used to derive remaining quotas, and the dates of playlist cycles; it cannot be rebuilt. The snapshots are made for you — see [the Rotator](rotator.md#the-history-is-not-lost-quietly). |
 | `data/multipliers.json` | permanent multipliers, an optional cycle baseline and historical retry quota entries; restore it together with its rotation history |
+| `data/favorites.sqlite` | the favorites of local copies, and the marks of items Steam no longer has; nowhere else |
 | `data/authors.sqlite` and `data/authors_backup/` | every author you have visited, and when — years of review, and nowhere else. The backups are made for you; **Second copy of the authors backups** in Review settings puts them on another disk as well. See [Backups](authors-database.md#backups). |
 | `data/suite.json`, `data/config.json` | your settings; small, easily lost |
 | `data/run_meta.json` | each run's result, times and failures by step; estimates and Retry read it. Losing it loses those, never the history |

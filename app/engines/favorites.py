@@ -1,0 +1,163 @@
+"""Which wallpapers are favorites, in one file the window and the tray share.
+
+A folder in Steam's Workshop folder has Steam's favorite, cached here; every
+other folder has a local value of its own, keyed by folder identity. A Workshop
+folder and its copy usually have the same name, so the two never share a table.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+from ..settings import app_data_dir
+from .multipliers import identity
+from .wallpaper_delete import workshop_id
+
+DB_NAME = "favorites.sqlite"
+SCHEMA_VERSION = 1
+
+_SCHEMA = (
+    "CREATE TABLE local (name TEXT PRIMARY KEY)",
+    "CREATE TABLE steam (id TEXT PRIMARY KEY)",
+    "CREATE TABLE gone (id TEXT PRIMARY KEY, favorite INTEGER NOT NULL)",
+    "CREATE TABLE clicks (id TEXT PRIMARY KEY, favorite INTEGER NOT NULL, at REAL NOT NULL)",
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)",
+)
+
+
+@dataclass(frozen=True)
+class Favorites:
+    """The file as it was read."""
+
+    local: frozenset[str] = frozenset()
+    steam: frozenset[str] | None = None          # None: Steam's list was never read whole
+    gone: dict[str, bool] = field(default_factory=dict)  # items Steam no longer has
+    read_at: float | None = None
+    problem: str = ""
+
+    def value(self, folder: str | os.PathLike) -> bool | None:
+        item = workshop_id(folder)
+        if not item:
+            return self.is_local(Path(folder).name)
+        if item in self.gone:
+            return self.gone[item]
+        return None if self.steam is None else item in self.steam
+
+    def is_local(self, name: str) -> bool:
+        return identity(name) in self.local
+
+
+class FavoritesStore:
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path is not None else app_data_dir() / DB_NAME
+
+    @contextmanager
+    def _transaction(self, begin: str = "BEGIN IMMEDIATE"):
+        """One transaction on a connection of its own, closed afterwards: an open
+        handle would block the update backup. Every failure is an OSError."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            try:
+                conn.execute(begin)
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
+                    # a new file: the write lock first, so two processes do not both create it
+                    conn.execute("COMMIT")
+                    conn.execute("BEGIN IMMEDIATE")
+                    version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version > SCHEMA_VERSION:
+                    raise sqlite3.DatabaseError("it was made by a newer version of the toolkit")
+                if version == 0:
+                    for table in _SCHEMA:
+                        conn.execute(table)
+                    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                yield conn
+                conn.execute("COMMIT")
+            finally:
+                conn.close()                     # rolls back what was not committed
+        except sqlite3.Error as err:
+            raise OSError(f"{self.path.name} could not be used: {err}") from err
+
+    def snapshot(self) -> Favorites:
+        if not self.path.exists():
+            return Favorites()
+        try:
+            # deferred: a reader takes no write lock, and sees all tables at one moment
+            with self._transaction("BEGIN") as conn:
+                read_at = _meta(conn, "read_at")
+                return Favorites(
+                    local=frozenset(r[0] for r in conn.execute("SELECT name FROM local")),
+                    steam=None if read_at is None else
+                    frozenset(r[0] for r in conn.execute("SELECT id FROM steam")),
+                    gone={i: bool(on) for i, on in conn.execute("SELECT id, favorite FROM gone")},
+                    read_at=None if read_at is None else float(read_at))
+        except (OSError, ValueError) as err:
+            return Favorites(problem=str(err))
+
+    def stamp(self) -> tuple[int, int]:
+        """Changes when the file does, so the other process's writes are noticed."""
+        try:
+            stat = self.path.stat()
+        except OSError:
+            return 0, 0
+        return stat.st_mtime_ns, stat.st_size
+
+    def set_local(self, name: str, on: bool) -> None:
+        key = identity(name)
+        with self._transaction() as conn:
+            _mark(conn, "local", key, on)
+
+    def set_steam(self, item_id: str, on: bool) -> None:
+        with self._transaction() as conn:
+            _mark(conn, "steam", item_id, on)
+            conn.execute("INSERT OR REPLACE INTO clicks VALUES (?, ?, ?)",
+                         (item_id, on, time.time()))
+
+    def set_gone(self, item_id: str, on: bool) -> None:
+        with self._transaction() as conn:
+            conn.execute("INSERT OR REPLACE INTO gone VALUES (?, ?)", (item_id, on))
+
+    def replace_steam(self, ids: Iterable[str], started: float) -> None:
+        """A whole read of Steam's list, begun at ``started``: clicks made since then win."""
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM clicks WHERE at < ?", (started,))
+            conn.execute("DELETE FROM steam")
+            conn.executemany("INSERT OR IGNORE INTO steam VALUES (?)", ((i,) for i in ids))
+            for item_id, on in conn.execute("SELECT id, favorite FROM clicks").fetchall():
+                _mark(conn, "steam", item_id, on)
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('read_at', ?)", (repr(started),))
+
+    def carry(self, on: bool, target_folder: str | os.PathLike) -> None:
+        """Give a new copy its source's value, replacing an old one under that name."""
+        self.set_local(Path(target_folder).name, on)
+
+    def imported(self) -> bool:
+        if not self.path.exists():
+            return False
+        with self._transaction("BEGIN") as conn:
+            return _meta(conn, "imported") is not None
+
+    def import_copies(self, names: Iterable[str]) -> None:
+        """Once only, so a heart removed later does not return."""
+        keys = [(identity(name),) for name in names]
+        with self._transaction() as conn:
+            if _meta(conn, "imported") is None:
+                conn.executemany("INSERT OR IGNORE INTO local VALUES (?)", keys)
+                conn.execute("INSERT INTO meta VALUES ('imported', '1')")
+
+
+def _mark(conn: sqlite3.Connection, table: str, key: str, on: bool) -> None:
+    conn.execute(f"INSERT OR IGNORE INTO {table} VALUES (?)" if on
+                 else f"DELETE FROM {table} WHERE {'name' if table == 'local' else 'id'} = ?",
+                 (key,))
+
+
+def _meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row[0]
