@@ -71,6 +71,7 @@ class FavoritesService(QObject):
         self._close_at = 0.0
         self._unanswered: set[tuple[str, str]] = set()          # Steam may have done these
         self._owed: dict[str, tuple[bool, bool]] = {}           # Steam did, the file has not: on, gone
+        self._accepted = 0                                      # changes Steam has made for us
         self._failed_at: float | None = None
 
         self._arrived.connect(self._receive)
@@ -78,6 +79,11 @@ class FavoritesService(QObject):
         self._thread.start()
 
     # ----- the GUI thread ---------------------------------------------------
+
+    @property
+    def problem(self) -> str:
+        """Why the file cannot be read, or ""."""
+        return self._seen.problem if self._seen is not None else ""
 
     def value(self, folder: str) -> bool | None:
         if self._seen is None:
@@ -210,8 +216,10 @@ class FavoritesService(QObject):
         try:
             if click.key[0] == "local":
                 self._store.set_local(Path(click.folder).name, click.on)
-            elif click.on != self._latest.at(click.key) or click.key in self._unanswered:
-                self._change_steam(click)
+            else:
+                self._look()            # the other process may have changed it since
+                if click.on != self._latest.at(click.key) or click.key in self._unanswered:
+                    self._change_steam(click)
         except Exception as err:  # noqa: BLE001 — said on the mark; the worker goes on
             reason = str(err) or type(err).__name__
         self._look()
@@ -223,6 +231,7 @@ class FavoritesService(QObject):
             self._ugc = self._connect(cancelled=self._out_of_time).connect()
         try:
             self._ugc.set_favorite(item, click.on)
+            self._accepted += 1
         except FavoriteRefused as err:
             if not err.gone:
                 raise
@@ -265,6 +274,8 @@ class FavoritesService(QObject):
             started = self._clock()
             if force or not (_within(self._latest.read_at, started, self.MAX_AGE)
                              or _within(self._failed_at, started, self.RETRY_AFTER)):
+                if self._latest.problem:
+                    raise OSError(self._latest.problem)     # there is nowhere to keep the list
                 self._disconnect()      # there is one connection at a time
                 ids = read_favorites(connect=lambda: self._connect(cancelled=self._stopped),
                                      between=self._serve_between, cancelled=self._stopped)
@@ -278,9 +289,11 @@ class FavoritesService(QObject):
         if self._look() or reason:
             self._tell(reason=reason)
 
-    def _serve_between(self) -> None:
+    def _serve_between(self) -> int:
+        before = self._accepted
         self._serve()
         self._disconnect()
+        return self._accepted - before
 
     def _disconnect(self) -> None:
         if self._ugc is not None:

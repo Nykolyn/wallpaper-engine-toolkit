@@ -101,6 +101,36 @@ class Reading(unittest.TestCase):
                   between=lambda: held.append(steam_ugc._CONNECTION.locked()))
         self.assertEqual(held, [False, False])
 
+    def change_after_page_2(self, change, ours):
+        """A read one page at a time, with ``change`` made to the list once, after page 2."""
+        lib, calls = Lib(IDS), []
+
+        def between():
+            calls.append(1)
+            if len(calls) == 2:
+                change(lib.ids)
+                lib.total = len(lib.ids)
+                return 1 if ours else None
+
+        return self.read(lib, group=1, between=between), lib
+
+    def test_our_add_does_not_start_over(self):
+        found, lib = self.change_after_page_2(lambda ids: ids.insert(0, "5"), ours=True)
+        self.assertEqual(lib.pages, [1, 1, 2, 2, 3])
+        self.assertEqual(found, set(IDS))               # but the clicked one
+
+    def test_our_removal_does_not_start_over(self):
+        # the first item of page 3 moves to page 2, which has been read
+        found, lib = self.change_after_page_2(lambda ids: ids.pop(0), ours=True)
+        self.assertEqual(lib.pages, [1, 1, 2, 2, 3])
+        self.assertEqual(found, set(IDS))
+
+    def test_outside_changes_start_over(self):
+        for change in (lambda ids: ids.insert(0, "5"), lambda ids: ids.pop(0)):
+            found, lib = self.change_after_page_2(change, ours=False)
+            self.assertEqual(lib.pages, [1, 1, 2, 2, 3] * 2)
+            self.assertEqual(found, set(lib.ids))
+
     def test_short_read_is_an_error(self):
         lib = Lib(IDS[:119], total=120)
         with self.assertRaises(UgcError):

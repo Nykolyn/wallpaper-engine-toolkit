@@ -469,21 +469,24 @@ class SteamUgc:
 
 
 def read_favorites(*, connect: Callable[[], SteamUgc] = lambda: SteamUgc(), group: int = 10,
-                   between: Callable[[], None] = lambda: None,
+                   between: Callable[[], int | None] = lambda: 0,
                    cancelled: Callable[[], bool] = lambda: False) -> set[str]:
     """Every favorite's id, or UgcError: a partial list is never returned.
 
     Steam is let go of after each ``group`` pages, so a click or a subscription
-    does not wait for the whole read; ``between`` runs while it is closed.
+    does not wait for the whole read; ``between`` runs while it is closed. It
+    returns how many favorites it changed: those do not make the read start over,
+    and may be missing from the result or still in it.
     """
     for _attempt in range(2):   # the list may change under a read; once more
         found: set[str] = set()
-        total, page, done = 0, 1, False
+        total, start, changes, done = 0, 1, 0, False
         while not done:
             if cancelled():
                 raise InterruptedError("Steam operation stopped.")
             with connect() as ugc:
-                for _ in range(group):
+                # One page back: a removal in between moved an item onto a page already read.
+                for page in range(max(1, start - 1), start + group):
                     if cancelled():
                         raise InterruptedError("Steam operation stopped.")
                     ids, count = ugc.favorites_page(page)
@@ -491,11 +494,12 @@ def read_favorites(*, connect: Callable[[], SteamUgc] = lambda: SteamUgc(), grou
                     # The largest total seen: a removal mid-read shifts an item past us.
                     total = max(total, count)
                     done = not ids or page * PAGE_SIZE >= count
-                    page += 1
                     if done:
                         break
             if not done:
-                between()
-        if len(found) >= total:
+                start += group
+                changes += between() or 0
+        # More than Steam has now: something was removed outside after it was read.
+        if total - changes <= len(found) <= count + changes:
             return found
-    raise UgcError(f"Steam's favorites read short: {len(found)} of {total}")
+    raise UgcError(f"Steam's favorites changed while they were read ({len(found)} of {total})")

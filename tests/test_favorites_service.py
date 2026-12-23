@@ -131,7 +131,7 @@ class Case:
         s.changed.connect(lambda: self.shown.append(s.value(ONE)))
 
     def __enter__(self):
-        assert self.service.state(ONE) == "unknown" and self.service.value("X:/a") is None
+        assert self.service.problem == "" and self.service.state(ONE) == "unknown" and self.service.value("X:/a") is None
         wait_for(lambda: self.shown)
         self.shown.clear()
         return self
@@ -255,11 +255,55 @@ def test_click_during_a_read():
         c.steam.go.set()
         wait_for(lambda: c.service.state(ONE) == "on" and not c.service._reading)
         c.settle()
-        assert c.steam.log[:12] == [*(("page", n) for n in range(1, 11)), ("1", True), ("page", 11)]
-        # one more favorite than was listed: read_favorites starts over, once
-        assert c.steam.log.count(("page", 1)) == 2 and c.said == [(ONE, "add"), ("X:/reserve/a", "add")]
+        pages = [("page", n) for n in range(26)]
+        assert c.steam.log == [*pages[1:11], ("1", True), *pages[10:21], *pages[20:26]]
+        assert c.said == [(ONE, "add"), ("X:/reserve/a", "add")]
         assert c.store.snapshot().steam == {*many, "1"} and c.service.value(ONE) is True
         assert c.service.value("X:/reserve/a") is True
+
+
+def test_removals_during_a_read():
+    many = [str(n) for n in range(1, 1201)]
+    with Case("removals", listed=many) as c:
+        c.steam.go.clear()
+        c.service.refresh(force=True)
+        wait_for(c.steam.waiting.is_set)
+        for item in ("1", "2", "1200"):                 # two on a page already read, one not
+            c.service.toggle(WORKSHOP + item)
+        c.steam.go.set()
+        wait_for(lambda: not c.service._wanted and not c.service._reading)
+        c.settle()
+        assert c.steam.log.count(("page", 1)) == 1 and len(c.said) == 3
+        assert c.store.snapshot().steam == c.steam.favorites == set(many) - {"1", "2", "1200"}
+
+
+def test_click_against_an_old_cache():
+    many = [str(n) for n in range(100, 1300)]
+    with Case("oldcache", listed=many) as c:
+        c.steam.go.clear()
+        c.service.refresh(force=True)
+        wait_for(c.steam.waiting.is_set)
+        c.steam.favorites.add("1")                      # by the other process, not seen here yet
+        FavoritesStore(c.store.path).set_steam("1", True)
+        c.service.toggle(ONE)
+        c.service.toggle(ONE)
+        c.steam.go.set()
+        wait_for(lambda: c.service.state(ONE) == "off" and not c.service._reading)
+        c.settle()
+        assert c.steam.writes() == [("1", False)] and "1" not in c.steam.favorites
+        assert c.service.value(ONE) is False and c.store.snapshot().value(ONE) is False
+
+
+def test_a_read_while_a_click_holds_the_connection():
+    with Case("held", listed=["2"]) as c:
+        c.service.toggle(ONE)
+        wait_for(lambda: c.service.state(ONE) == "on")
+        assert c.steam.open
+        c.service.refresh(force=True)
+        wait_for(lambda: ("page", 1) in c.steam.log and not c.service._reading)
+        c.settle()
+        assert not c.steam.open and c.steam.connects == 2 and c.said == [(ONE, "add")]
+        assert c.store.snapshot().steam == {"1", "2"}
 
 
 def test_click_as_a_read_ends():
@@ -336,15 +380,20 @@ def test_other_process_change_is_seen():
 
 def test_an_unreadable_file_is_unknown_until_it_reads():
     with Case("unreadable", listed=["1"]) as c:
+        assert c.service.problem == ""
         kept = c.store.path.read_bytes()
         c.store.path.write_bytes(b"not a database at all" * 100)
         c.service.poll()
         wait_for(lambda: c.service.state(ONE) == "unknown")
         c.service.toggle("X:/reserve/a")
-        assert c.said == []
+        assert c.said == [] and "favorites.sqlite" in c.service.problem and c.shown
+        c.service.refresh()
+        wait_for(lambda: c.said)
+        assert c.said == [("read failed", c.service.problem)] and c.steam.connects == 0
         c.store.path.write_bytes(kept)
         c.service.poll()
         wait_for(lambda: c.service.state(ONE) == "on")
+        assert c.service.problem == ""
 
 
 def test_failed_read_keeps_the_list():
