@@ -934,9 +934,11 @@ spinners.
   tiled or turned picture) under the lenses' clip, the fills and rims, the words.
   `Living` is the clock; it takes milliseconds, and never more than 250 of them at
   once, so a computer that slept does not make the light jump. A change of favorite
-  or wallpaper plays on the same timer, at a frame each 16 ms while it lasts. At
-  150 % a tick costs 0.2–0.3 ms in Compact and 0.25–0.85 ms in Expanded with two
-  monitors, offscreen.
+  or wallpaper plays on the same timer, at a frame each 16 ms while it lasts, and
+  one taken back half-way goes on from what is on screen. At 150 %, offscreen, a tick
+  costs 0.2–0.3 ms in Compact. In Expanded it grows with every favorite's row, whose
+  whole width moves, Pause and Next with it (they are prepared pictures too): 0.35 ms
+  for one, 0.65 for two, 0.95 for three. The budget is 1 ms, so a fourth is over it.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).

@@ -12,7 +12,7 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QRectF, QSize, Qt, QTi
 from PySide6.QtGui import (QActionGroup, QBrush, QColor, QFont, QFontMetricsF, QIcon, QKeySequence,
                           QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMenu,
-                              QScrollArea, QToolButton, QVBoxLayout, QWidget)
+                              QScrollArea, QStyle, QStyleOptionToolButton, QToolButton, QVBoxLayout, QWidget)
 
 from . import animations, theme, tray_words as words, widget_glass as glass
 from .tray_icon import FINISHED, PAUSED, RUNNING, UNKNOWN
@@ -93,6 +93,27 @@ _PLAYER_STYLE = ("QToolButton { border-radius: 13px; background: rgba(255,255,25
                  " QToolButton:hover { background: rgba(255,255,255,.16); }")
 
 
+class _PlayerButton(QToolButton):
+    """A button drawn once for each of its looks: the light under it moves 12 times
+    a second, and a styled button is dear to draw."""
+
+    _face = _made_for = None
+
+    def paintEvent(self, event):  # noqa: N802
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        made_for = option.state, option.icon.cacheKey(), self.devicePixelRatioF()
+        if made_for != self._made_for:
+            self._made_for, self._face = made_for, QPixmap(self.size() * made_for[2])
+            self._face.setDevicePixelRatio(made_for[2])
+            self._face.fill(Qt.transparent)
+            painter = QPainter(self._face)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)       # as Qt does on a widget at 150 %
+            self.style().drawComplexControl(QStyle.CC_ToolButton, option, painter, self)
+            painter.end()
+        QPainter(self).drawPixmap(0, 0, self._face)
+
+
 class MonitorRow(QWidget):
     """A dual countdown: remaining wallpaper time and remaining playlist items."""
 
@@ -117,7 +138,7 @@ class MonitorRow(QWidget):
         self.forget()
 
     def _player_button(self, callback):
-        button = QToolButton(self)
+        button = _PlayerButton(self)
         button.setFixedSize(PLAYER_BUTTON, PLAYER_BUTTON)
         button.setStyleSheet(_PLAYER_STYLE)
         button.clicked.connect(callback)
@@ -179,7 +200,7 @@ class MonitorRow(QWidget):
         self.setFixedHeight(self.options.get("size", 144) if compact else ROW_HEIGHT)
         self._render_player()
         if not (animations.ENABLED and self.isVisible()):
-            self.living.settle(self.playing)        # nobody sees it get there
+            self.settle()
         if not animations.ENABLED:
             self.living.phase = glass.STILL
         self.update()
@@ -211,6 +232,11 @@ class MonitorRow(QWidget):
         elif self._glass is not None:
             self.update(self._glass.area)
 
+    def settle(self):
+        """There at once: nobody sees it get there."""
+        self._change = None
+        self.living.settle(self.playing)
+
     def forget(self):
         """Prepare the pictures again at the next paint."""
         self._glass = self._ink = self._written = None
@@ -227,8 +253,12 @@ class MonitorRow(QWidget):
         if self._glass is None or not (animations.ENABLED and self.isVisible()):
             self._change = None
             return
-        # On top of a change under way, this starts from the last whole picture.
-        self._change = glass.Change(kind, self._glass.still(self.living), bool(was))
+        running = self._change
+        if running is None:
+            self._change = glass.Change(kind, self._glass.still(self.living), bool(was))
+        else:
+            self._change = glass.Change(kind, running.picture(self._glass, self.living), bool(was),
+                                        running.heart(bool(self._glass.look.lit)))
 
     def _prepare(self):
         """The pictures for this reading, where the last ones no longer say it."""
@@ -275,7 +305,7 @@ class MonitorRow(QWidget):
         if self._change is None:
             self._glass.paint(painter, self.living)
         else:
-            self._change.paint(painter, self._glass, self.living)
+            painter.drawPixmap(0, 0, self._change.picture(self._glass, self.living))
         painter.drawPixmap(0, 0, self._ink)
         if self._change is not None:
             self._paint_heart(painter)
@@ -368,10 +398,13 @@ class MonitorRow(QWidget):
             widths = (("widget.focus.edge", 4.5), ("accent", 2))
         else:
             path = glass.lens_path(look.design, look.edge, -1)
-            painter.setClipPath(everywhere.subtracted(path))
             widths = (("widget.focus.edge", 6.5), ("accent", 4))
+        painter.save()                          # the heart is drawn after it, inside
+        if not look.row:
+            painter.setClipPath(everywhere.subtracted(path))
         for colour, width in widths:
             painter.strokePath(path, QPen(theme.color(colour), width))
+        painter.restore()
 
 
 class DesktopWidget(QWidget):
@@ -456,9 +489,8 @@ class DesktopWidget(QWidget):
             self._light.stop()
             return
         pace = animations.LoopDriver.FRAME if any(row.changing for row in self.rows) else animations.TIDE_TICK
-        if not self._light.isActive():
-            self._light_clock.start()
         if not self._light.isActive() or self._light.interval() != pace:
+            self._light_clock.start()           # a change does not count the slow tick it began in
             self._light.start(pace)
 
     def _button(self, text, description, callback, icon=""):
@@ -719,6 +751,8 @@ class DesktopWidget(QWidget):
     def hideEvent(self, event):  # noqa: N802
         super().hideEvent(event)
         self._light.stop()
+        for row in self.rows:
+            row.settle()
 
     def moveEvent(self, event):  # noqa: N802
         super().moveEvent(event)

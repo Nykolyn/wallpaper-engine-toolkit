@@ -407,8 +407,8 @@ class Glass:
 
     @property
     def area(self) -> QRect:
-        """What a tick changes."""
-        return (self._row or self._lens).boundingRect().toAlignedRect()
+        """What a tick changes, and a pixel more: at 150 % an edge ends between two."""
+        return (self._row or self._lens).boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1)
 
     def paint(self, painter: QPainter, living: Living) -> None:
         painter.setRenderHint(QPainter.Antialiasing)
@@ -492,9 +492,9 @@ def paint_heart(painter: QPainter, centre: QPointF, side: float, favorite: str, 
     lit = is_lit(favorite)
     half = side * _BOX / 32
     painter.save()
-    painter.translate(centre + QPointF(change.shake() if change else 0, 0))
+    shown, scale, drained, shift = change.heart(bool(lit)) if change else (float(bool(lit)), 1.0, 0.0, 0.0)
+    painter.translate(centre + QPointF(shift, 0))
     painter.drawPixmap(QPointF(-half, -half), _heart("unknown" if lit is None else "hollow", side, dpr))
-    shown, scale, drained = change.heart(bool(lit)) if change else (float(bool(lit)), 1.0, 0.0)
     if shown:
         painter.save()
         painter.setOpacity(shown)
@@ -531,31 +531,40 @@ class Change:
     DURATIONS = {"add": animations.GLASS_ADD, "remove": animations.GLASS_REMOVE,
                  "refused": animations.GLASS_REFUSED, "quiet": animations.GLASS_QUIET}
 
-    def __init__(self, kind: str, before: QPixmap, was_lit: bool):
-        self.kind, self.before, self.was_lit, self.ms = kind, before, was_lit, 0
+    def __init__(self, kind: str, before: QPixmap, was_lit: bool, heart=None):
+        """`before` and `heart` are what is on screen: a change taken back half-way
+        goes on from there."""
+        self.kind, self.before, self.ms = kind, before, 0
+        self._heart = heart or (float(was_lit), 1.0 if was_lit else .3, 0.0, 0.0)
 
     @property
     def over(self) -> bool:
         return self.ms >= self.DURATIONS[self.kind]
 
-    def shake(self) -> float:
+    def _shake(self) -> float:
         if self.kind != "refused":
             return 0.0
         at = min(1.0, self.ms / self.DURATIONS["refused"]) * (len(_SHAKES) - 1)
         step = min(int(at), len(_SHAKES) - 2)
         return _SHAKES[step] + (_SHAKES[step + 1] - _SHAKES[step]) * (at - step)
 
-    def heart(self, lit: bool) -> tuple[float, float, float]:
-        """The full heart's opacity, size, and how far it has drained from the top."""
+    def heart(self, lit: bool) -> tuple[float, float, float, float]:
+        """The full heart's opacity, size and how far it has drained from the top,
+        and how far the whole heart is shaken aside."""
+        shown, scale, drained, shift = self._heart
         if self.kind == "quiet":
             t = _CROSS.valueForProgress(self.ms / animations.GLASS_QUIET)
-            return self.was_lit + (lit - self.was_lit) * t, 1.0, 0.0
-        if lit:
-            t = _EASE.valueForProgress(min(1.0, self.ms / _FILLS))
-            return t, .3 + .7 * t, 0.0
-        return 1.0, 1.0, _FADE.valueForProgress(min(1.0, self.ms / animations.GLASS_REMOVE))
+            end = (1.0, 1.0, 0.0) if lit else (0.0, scale, drained)
+            if lit and not shown:
+                scale = 1.0                     # it fades in, it does not grow
+        elif lit:
+            t, end = _EASE.valueForProgress(min(1.0, self.ms / _FILLS)), (1.0, 1.0, 0.0)
+        else:
+            t, end = _FADE.valueForProgress(min(1.0, self.ms / animations.GLASS_REMOVE)), (shown, scale, 1.0)
+        return (*(a + (b - a) * t for a, b in zip((shown, scale, drained), end)), shift * (1 - t) + self._shake())
 
-    def paint(self, painter: QPainter, glass: Glass, living: Living) -> None:
+    def picture(self, glass: Glass, living: Living) -> QPixmap:
+        """The glass at this moment of the change."""
         after, lit = glass.still(living), bool(glass.look.lit)
         backwards = self.kind == "remove" or self.kind == "refused" and not lit
         ground, top = (after, self.before) if backwards else (self.before, after)
@@ -579,4 +588,4 @@ class Change:
             inner.setClipPath(circle)
         inner.drawPixmap(0, 0, top)
         inner.end()
-        painter.drawPixmap(0, 0, row)
+        return row

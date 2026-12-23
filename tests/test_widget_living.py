@@ -21,7 +21,7 @@ sys.stdout.reconfigure(errors="replace")
 
 from PySide6.QtCore import QPoint, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QRegion  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QToolButton, QWidget  # noqa: E402
 
 from app import animations, desktop_widget as drawing, theme, widget_glass as glass  # noqa: E402
 from app.engines.wallpaper_timer import Countdown  # noqa: E402
@@ -442,6 +442,97 @@ check("of 400 ms", row._change is not None)
 desk.widget._advance(110)
 check("and over", row._change is None)
 desk.widget.close()
+
+# The keyboard's ring, or a click, takes nothing from the heart.
+for design in DESIGNS:
+    spot, side = glass.heart_at(design, 144), 144 * .13
+    box = QRectF(spot.x() - side / 2, spot.y() - side / 2, side, side).toAlignedRect()
+    for state in ("off", "unknown", "on", "refused-off", "refused-on"):
+        desk = Desk(design, favorite=state)
+        plain = desk.image()
+        with patch.object(drawing.MonitorRow, "hasFocus", lambda row: True):
+            focused = desk.image()
+        check(f"{design} {state}: the heart is the same with the focus ring",
+              plain != focused and plain.copy(box) == focused.copy(box))
+
+
+class Clock:
+    """The light's stopwatch, turned by hand."""
+
+    def __init__(self):
+        self.ms = 0
+
+    def start(self):
+        self.ms = 0
+
+    def restart(self):
+        passed, self.ms = self.ms, 0
+        return passed
+
+
+desk = Desk(favorite="on").show()
+clock = desk.widget._light_clock = Clock()
+clock.ms = 80                       # most of a slow tick has gone by
+desk.favorite = "off"
+desk.tell()
+clock.ms += 5
+desk.widget._light.timeout.emit()
+check("a change counts from its own beginning, not from the last slow tick",
+      desk.widget.rows[0]._change.ms == 5)
+desk.widget.close()
+
+for design in DESIGNS:
+    for first, then in (("on", "off"), ("off", "on")):
+        for at in (60, 120, 170):
+            desk = Desk(design, favorite=then).show()
+            desk.widget._light.stop()
+            desk.favorite = first
+            desk.tell()
+            desk.image()
+            desk.widget.rows[0].advance(at)
+            last = desk.image()
+            desk.favorite = then
+            desk.tell()
+            step = apart(last, desk.image())
+            check(f"{design}: {first} taken back after {at} ms goes on from what is seen ({step})", step <= 6)
+            desk.widget.close()
+
+desk = Desk(favorite="off").show()
+row = desk.widget.rows[0]
+desk.favorite = "on"
+desk.tell()
+desk.widget._advance(60)
+desk.widget.hide()
+check("hidden in the middle of a change: the change and its picture are gone", row._change is None)
+desk.widget.show()
+app.processEvents()
+settled = Desk(favorite="on")
+settled.widget.rows[0].living.phase = row.living.phase
+check("shown again: the widget is in its new state", row.living.strength == 1 and row._change is None
+      and desk.image() == settled.image())
+desk.clocks["Monitor1"].paused = True
+desk.tell()
+desk.widget._advance(83)
+desk.widget.hide()
+check("and a light that was slowing down is at rest", row.living.strength == 0)
+desk.widget.close()
+
+for design in DESIGNS:
+    desk = Desk(design, size=176)
+    desk.image()
+    check(f"{design}: a tick repaints a pixel past the lens, for a scale that is not whole",
+          QRectF(desk.widget.rows[0]._glass.area).contains(
+              glass.lens_path(design, 176, .5).boundingRect().adjusted(-1, -1, 1, 1)))
+
+desk = Desk(mode="expanded")
+button = desk.widget.rows[0].pause_button
+for name, look in (("at rest", lambda on: None), ("held", button.setDown), ("off", lambda on: button.setEnabled(not on))):
+    look(True)
+    ours = button.grab().toImage()
+    with patch.object(drawing._PlayerButton, "paintEvent", QToolButton.paintEvent):
+        same = apart(ours, button.grab().toImage()) <= 1
+    look(False)
+    check(f"a prepared player button looks like a painted one, {name}", same)
 
 check("the widget keeps toolkit UI imports out of the tracker", "app.ui" not in sys.modules)
 from app.ui.kit import icons  # noqa: E402
