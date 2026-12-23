@@ -186,7 +186,15 @@ check("the tray has its favorites", wait_for(lambda: tray.favorites.value("X:/re
 with patch.object(tray.favorites, "poll") as poll:
     for _ in range(4):
         tray._tick_clock()
-check("and looks for the window's changes every other second", poll.call_count == 2)
+    check("with no widget to show a mark it does not look for the window's changes", not poll.called)
+    from PySide6.QtWidgets import QWidget                               # noqa: E402
+    tray.widgets["shown"] = QWidget()
+    tray.widgets["shown"].show()
+    with patch.object(tray, "_sync_widget"):
+        for _ in range(4):
+            tray._tick_clock()
+    check("with one it does, every other second", poll.call_count == 2)
+    tray.widgets.pop("shown").close()
 QTimer.singleShot(0, qt_app.quit)
 qt_app.exec()
 check("they stop with the application, and still no file is made",

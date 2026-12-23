@@ -37,7 +37,25 @@ broken lines, so no state depends on its colour. In Expanded a favorite's whole
 row is lit and the heart stands before the wallpaper's name. While Steam saves a
 change the widget says **Saving…**, and **Steam refused** with a "!" on the heart
 when it did not hold: in place of the percentage, of the number left (Rings) or
-of the file's size (Expanded).
+of the file's size (Expanded). A local copy's change that could not be written
+says **Not saved**.
+
+**A click on the heart changes the favorite**, on release: in Steam for a Workshop
+wallpaper, in the Toolkit's own file for any other folder, as on the
+[Tracker page](tracker.md#favorites). A press that moves on drags the widget and
+changes nothing; a locked widget still takes the click. A double-click on the heart
+changes it once and does not switch the view. **Space** does the same for the
+focused monitor (in Compact, for the widget), and so does **Add to favorites** /
+**Remove from favorites**, third in the right-click menu. The tool tip and the
+screen reader's text say whether it is a favorite; after a refusal they give the
+reason, and the words stay for five seconds. While the favorite is not known the
+heart takes no click and its tool tip says why: Steam's list has not been read, the
+favorites cannot be read, or there is no wallpaper on the monitor.
+
+A change made in the window shows here within about two seconds. While a widget is
+shown, the tracker also reads Steam's list if nobody did for a day: a minute after
+it starts at the earliest, and then once a day. Without Steam the last list stays,
+and `data/tracker.log` has a line about it.
 
 **The light moves while the wallpaper plays** and its timer is known: soft bands
 of these colours travel the way progress does, left to right across the
@@ -47,7 +65,9 @@ wallpaper pauses, the playlist finishes or the timer is lost, the light slows fo
 three seconds, stops where it is and dims; it goes on from there. A hidden widget
 moves nothing. A wallpaper that becomes a favorite is lit from its heart outwards,
 one that stops being a favorite cools at once, and the next wallpaper's glass
-fades in. With Windows' **Animation effects** off the light stands still and every
+fades in. Only the widget whose heart was clicked plays that; another one showing
+the same wallpaper, and a change made in the window, fades over quietly. With
+Windows' **Animation effects** off the light stands still and every
 change is immediate.
 
 The glass is painted by the widget itself: smoke, light, rims and a soft shadow,
@@ -81,10 +101,10 @@ ordinary windows. These choices are independent for each widget.
 **Expanded** rows carry two round buttons: ⏸ pauses every monitor (then ▶
 plays them again) and ⏭ skips to the next wallpaper on that row's monitor.
 **Compact** keeps them out of the way: they are the first two items of the
-right-click menu. See [Player controls](tracker.md#player-controls).
+right-click menu, which is for the row under the pointer in Expanded. See [Player controls](tracker.md#player-controls).
 
-Right-click a widget for its controls, or open the same menu with the Menu key
-or Shift+F10. Double-click switches compact/expanded mode. Drag an unlocked
+Right-click a widget for its controls, or open the same menu with the Menu key,
+Shift+F10 or Enter. Double-click switches compact/expanded mode. Drag an unlocked
 widget to move it, or use Alt+arrow keys. Positions are stored relative to a screen's available area;
 Windows handles display scaling. Resolution or scaling changes keep the widget
 reachable, and removing its screen returns it to an available one.

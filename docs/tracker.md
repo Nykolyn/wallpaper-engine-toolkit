@@ -340,7 +340,9 @@ own notifications from the tray icon, so they have no buttons.
 
 The tray is kept light on purpose: it runs all day at below-normal priority. It
 imports none of the window's code, draws its menu without the stylesheet, and
-reads two small files in the data folder only when the menu opens.
+reads two small files in the data folder only when the menu opens. Only while a
+[widget](widget.md) is shown does it look for changed favorites, every two seconds
+and in the data folder too, and read Steam's list of them once a day.
 
 ## Starting with Windows
 

@@ -58,7 +58,8 @@ check("default is circular and belongs to desktop layer", widget.size() == QSize
       and widget.options["layer"] == "desktop" and not widget.windowFlags() & Qt.WindowStaysOnTopHint
       and widget.header.isHidden())
 row = widget.rows[0]
-check("monitor and playlist are accessible", row.accessibleName() == "Monitor1 · Space")
+check("monitor, playlist and the favorite are accessible",
+      row.accessibleName() == "Monitor1 · Space · favorite not known yet")
 check("numeric countdown and draining fraction use remaining time", row.timer_text == "8:00"
       and row.fraction == 0.8 and row.state == "running")
 check("playlist ring drains independently of wallpaper timer", row.remaining == 16 and row.playlist_fraction == .8)
@@ -154,8 +155,9 @@ check("paused from the Toolkit, the button offers Play",
 widget.rows[1].pause_button.click()
 check("and asks for play", asked[-1] == ("play", "Monitor1"))
 player_menu = widget.build_menu()
-texts = [a.text() if not a.isSeparator() else "-" for a in player_menu.actions()][:3]
-check("the menu starts with the player", texts == ["Play all monitors", "Next wallpaper", "-"])
+texts = [a.text() if not a.isSeparator() else "-" for a in player_menu.actions()][:4]
+check("the menu starts with the player, and the favorite is third",
+      texts == ["Play all monitors", "Next wallpaper", "Add to favorites · Monitor0", "-"])
 player_menu.actions()[1].trigger()
 check("its Next is for the first row's monitor", asked[-1] == ("next", widget.rows[0].monitor))
 widget.running = False
@@ -164,6 +166,40 @@ off_menu = widget.build_menu()
 check("Wallpaper Engine not running: the row buttons and the menu items are off",
       not widget.rows[1].pause_button.isEnabled() and not widget.rows[1].next_button.isEnabled()
       and not off_menu.actions()[0].isEnabled() and not off_menu.actions()[1].isEnabled())
+
+# the favorite: what is said of it, and why
+walls = ("X:/steam/steamapps/workshop/content/431960/77", "X:/reserve/dunes")
+
+
+def marked(state, note="", folder=walls[0]):
+    widget.render([p0, p1], {"Monitor1": clock1}, p1, metadata=metadata, favorites={"Monitor1": (folder, state, note)})
+    return widget.rows[1]
+
+
+for state, said, tip in (("on", "favorite", "Remove from favorites"), ("off", "not a favorite", "Add to favorites"),
+                         ("saving-on", "favorite", "Remove from favorites")):
+    row1 = marked(state)
+    check(f"{state}: the name, the description and the tool tip say it",
+          row1.accessibleName().split(" · ")[-1] == said and row1.accessibleDescription().split(" · ")[-1] == said
+          and f" · {said}\n" in row1.toolTip() and row1.heart.toolTip() == tip)
+reason = "Steam refused the change: Steam is not running"
+row1 = marked("refused-off", reason)
+check("a refusal's reason is in the tool tips and the description", reason in row1.toolTip()
+      and reason in row1.accessibleDescription() and row1.heart.toolTip() == f"{reason}. Click to try again")
+row1 = marked("unknown", "Steam's list has not been read")
+check("not known: the tool tips and the description say why",
+      all("Steam's list has not been read" in text for text in
+          (row1.toolTip(), row1.accessibleDescription(), row1.heart.toolTip())))
+check("a monitor without a wallpaper: not known, and it says so", widget.rows[0].favorite == "unknown"
+      and widget.rows[0].heart.toolTip() == "No wallpaper on this monitor")
+for folder, words in zip(walls, ("Steam refused", "Not saved")):
+    row1, painted, draw_text = marked("refused-off", reason, folder), [], widget_module._text
+    row1.forget()
+    with patch.object(widget_module, "_text", lambda p, rect, value, *a, **k: painted.append(value)):
+        row1.grab()
+    check(f"what the glass says of a change that did not hold: {words}", words in painted)
+row1.forget()
+
 widget.running = True
 widget.paused = False
 widget._toggle_mode()

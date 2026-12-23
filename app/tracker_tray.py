@@ -38,7 +38,9 @@ from .branding import DISPLAY_NAME
 from .favorites_service import FavoritesService
 from .hang_watch import HangWatch
 from .quit_request import QuitListener, tracker_server_name
+from .engines.favorites import mark_key
 from .engines.tracker import FALLBACK_SECONDS, TIME_FMT, Progress, app_data_dir, pick_primary
+from .engines.wallpaper_meta import folder_of
 from .engines.wallpaper_timer import Countdown, WallpaperTimer, display_rects, monitor_map
 from .settings import Settings
 from .tracker_feed import TRAY_MUTEX, TrackerFeed, heartbeat_setting
@@ -66,6 +68,9 @@ TRAY_POLL_SECONDS = 2
 CLOCK_TICK_MS = 1000
 # A restart found later than this (the tray was not running) is not news any more.
 RESTART_NOTICE_SECONDS = 15 * 60
+# Steam's list of favorites is read when it is a day old. The minute more: a list read
+# at the last time of asking must be past the day by the next.
+FAVORITES_FIRST_SECONDS, FAVORITES_EVERY_SECONDS = 60, 24 * 3600 + 60
 # The icon's fill is the time to the next wallpaper change, which moves by the
 # second, so the icon is redrawn only when the fill crosses one of
 # ``tray_icon.FILL_STEPS``: whole pixels of the largest size, a new icon every
@@ -136,6 +141,9 @@ class TrackerTray:
         self.favorites = FavoritesService()
         app.aboutToQuit.connect(self.favorites.stop)
         self._poll_favorites = False        # every other tick
+        self._read_favorites_at = time.monotonic() + FAVORITES_FIRST_SECONDS
+        self._refusals: dict[str, str] = {}         # why, by folder
+        self._clicked: dict[str, str] = {}          # the widget a folder's heart was last clicked in
         self.countdowns: dict[str, Countdown] = {}
         self._icon_key = None
         self._clock_failed = False
@@ -154,6 +162,11 @@ class TrackerTray:
         self.feed.failed.connect(log)
         self.feed.noted.connect(log)
         self._build_clock()
+        self.favorites.refused.connect(self._refusals.__setitem__)
+        self.favorites.mark_changed.connect(self._play_favorite)
+        self.favorites.changed.connect(self._render_widget)
+        self.favorites.read_failed.connect(
+            lambda reason: log(f"favorites: Steam's list was not read: {reason}"))
 
         self.icon = QSystemTrayIcon(tray_icon(UNKNOWN))
         self.icon.setToolTip(DISPLAY_NAME)
@@ -214,11 +227,42 @@ class TrackerTray:
                 self._clock_failed = True
                 log("countdown failed, fill disabled:\n" + traceback.format_exc())
             self.countdowns = {}
-        self._poll_favorites = not self._poll_favorites
+        # With no widget on the desktop there is no mark to see, and the service sleeps.
+        shown = any(widget.isVisible() for widget in self.widgets.values())
+        self._poll_favorites = shown and not self._poll_favorites
         if self._poll_favorites:
             self.favorites.poll()
+        if shown and time.monotonic() >= self._read_favorites_at:
+            self._read_favorites_at = time.monotonic() + FAVORITES_EVERY_SECONDS
+            self.favorites.refresh()
         self._render_icon()
         self._sync_widget()
+
+    def _favorite(self, progress: Progress) -> tuple[str, str, str] | None:
+        """The folder of a monitor's wallpaper, its state, and why that is not known
+        or was not changed. None: no folder to speak of. From memory alone."""
+        current = getattr(progress, "current", None)
+        path = folder_of(current or "")
+        if not path.name:
+            return None
+        folder, note = str(path), ""
+        state = self.favorites.state(folder)
+        if state == "unknown":
+            note = (f"The favorites cannot be read: {self.favorites.problem}" if self.favorites.problem else
+                    "Steam's list has not been read" if self.favorites.loaded else "The favorites are being read")
+        elif state.startswith("refused"):
+            what = "Steam refused the change" if mark_key(folder)[0] == "steam" else "The change was not saved"
+            note = f"{what}: {self._refusals.get(folder, '')}".rstrip(".")
+        return folder, state, note
+
+    def _toggle_favorite(self, key: str, folder: str) -> None:
+        self._clicked[folder] = key
+        self.favorites.toggle(folder)
+
+    def _play_favorite(self, folder: str, _how: str) -> None:
+        widget = self.widgets.get(self._clicked.get(folder))
+        if widget is not None:
+            widget.play_favorite(folder)
 
     def _set_widget_visible(self, on: bool) -> None:
         self.settings.reload_if_changed()
@@ -265,6 +309,7 @@ class TrackerTray:
         primary = self._primary()
         paused = player.is_paused(self._engine_pid())
         running = self._engine_pid() is not None
+        favorites = {p.monitor: mark for p in self.results if (mark := self._favorite(p)) is not None}
         for key in keys:
             if key not in self.widgets:
                 from .desktop_widget import DesktopWidget
@@ -273,12 +318,13 @@ class TrackerTray:
                 widget.settings_requested.connect(lambda: self.open_toolkit("Widget"))
                 widget.visibility_changed.connect(lambda on, key=key: self._profile_visibility(key, on))
                 widget.player_requested.connect(self._player)
+                widget.favorite_requested.connect(lambda folder, key=key: self._toggle_favorite(key, folder))
                 self.widgets[key] = widget
             widget = self.widgets[key]
             widget.paused, widget.running = paused, running
             widget.sync_settings()
             widget.render(self.results, self.countdowns, primary, self.feed.error or "", monitors,
-                          self._metadata.data if self._metadata else None)
+                          self._metadata.data if self._metadata else None, favorites)
             widget.show()
         self.widget = self.widgets.get("default")
         if any(getattr(self.widgets[key], "mode", "compact") == "expanded" for key in keys):

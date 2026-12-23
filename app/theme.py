@@ -94,6 +94,7 @@ TOKENS: dict[str, str] = {
     "widget.heart": "#FF86B0",
     "widget.heart.edge": "#FFE0EA",
     "widget.heart.key": "rgba(12,10,18,.62)",
+    "widget.heart.over": "rgba(255,255,255,.14)",        # the place around it, under the pointer
     "widget.heart.ink": "#3A0F22",              # the "!" on a full one
     "widget.focus.edge": "#0B0D12",             # the dark line under the keyboard's ring
     "surface.popup": "rgba(18,22,30,.97)",      # menu, dropdown, tool tip

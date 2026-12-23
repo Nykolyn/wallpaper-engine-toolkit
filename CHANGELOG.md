@@ -22,7 +22,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through indigo to lilac with a hollow one, in both designs and in Expanded. While
   the wallpaper plays, soft bands of these colours travel slowly the way progress
   does; paused, finished or without a timer the light comes to rest and dims. With
-  Windows' animations off it stands still.
+  Windows' animations off it stands still. A click on the widget's heart, Space, or
+  the third item of its right-click menu changes the favorite, and the menu is now
+  for the monitor whose row was clicked.
 - **A wallpaper keeps its favorite when it moves to the reserve.** The copy To
   reserve makes, and the wallpaper Cleaner's **Move to reserve** moves, is a
   favorite if the Workshop one was. Steam's favorites are not changed. One whose

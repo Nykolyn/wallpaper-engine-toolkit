@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QActionGroup, QBrush, QColor, QFont, QFontMetricsF, QIcon, QKeySequence,
                           QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMenu,
                               QScrollArea, QStyle, QStyleOptionToolButton, QToolButton, QVBoxLayout, QWidget)
 
 from . import animations, theme, tray_words as words, widget_glass as glass
+from .engines.favorites import mark_key
 from .tray_icon import FINISHED, PAUSED, RUNNING, UNKNOWN
 from .tray_menu import icon_pixmap
 from .widget_desktop import apply_layer
@@ -25,6 +26,8 @@ ROW_EDGE = 80           # the square of an expanded row's lenses
 STATE_COLOUR = {RUNNING: "widget.inner", PAUSED: "text.lo", FINISHED: "ok", UNKNOWN: "warn"}
 STATE_TEXT = {RUNNING: "Tracking", PAUSED: "Paused", FINISHED: "Finished", UNKNOWN: "Unknown"}
 FAVORITE_TEXT = {True: "favorite", False: "not a favorite", None: "favorite not known yet"}
+NO_WALLPAPER = "", "unknown", "No wallpaper on this monitor"
+HEART_PLACE, ROW_HEART_PLACE = 24, 26       # what takes the pointer: at least, in Compact, and in Expanded
 DISPLAY = ("Segoe UI Variable", "Segoe UI")
 
 
@@ -114,6 +117,19 @@ class _PlayerButton(QToolButton):
         QPainter(self).drawPixmap(0, 0, self._face)
 
 
+class _Heart(QWidget):
+    """The place around a row's heart that takes the pointer; the row paints both."""
+
+    def enterEvent(self, event):  # noqa: N802
+        # Qt keeps tool tips to the active window, which a widget on the desktop rarely is.
+        self.window().setAttribute(Qt.WA_AlwaysShowToolTips)
+        self.update()
+
+    def leaveEvent(self, event):  # noqa: N802
+        self.window().setAttribute(Qt.WA_AlwaysShowToolTips, False)
+        self.update()
+
+
 class MonitorRow(QWidget):
     """A dual countdown: remaining wallpaper time and remaining playlist items."""
 
@@ -132,7 +148,9 @@ class MonitorRow(QWidget):
         self.timer_text, self.remaining, self.size_text = "—:—", None, "size unknown"
         self.compact = True
         self.options = {}
-        self.favorite, self.wallpaper = "unknown", None
+        self.favorite, self.wallpaper, self.folder = "unknown", None, ""
+        self.asked = False                  # the next change was asked for on this row's heart
+        self.heart = _Heart(self)
         self.living, self.loop_start = glass.Living(), 0.0
         self._change = None
         self.forget()
@@ -166,13 +184,42 @@ class MonitorRow(QWidget):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self._place_player()
+        self._place_heart()
+
+    @property
+    def known(self) -> bool:
+        """Whether there is a favorite to change."""
+        return glass.is_lit(self.favorite) is not None
+
+    def _heart_place(self):
+        """The heart's middle, its size, and the size of the place around it."""
+        if not self.compact:
+            return glass.ROW_HEART, glass.ROW_GLYPH, ROW_HEART_PLACE
+        edge = min(self.width(), self.height())
+        return (glass.heart_at(self.options.get("design", "rectangles"), edge), edge * glass.GLYPH,
+                max(HEART_PLACE, round(edge * .2)))
+
+    def _place_heart(self):
+        centre, _side, place = self._heart_place()
+        self.heart.setGeometry(QRect(round(centre.x() - place / 2), round(centre.y() - place / 2), place, place))
+
+    def _render_heart(self, note):
+        self._place_heart()
+        change = "Remove from favorites" if glass.is_lit(self.favorite) else "Add to favorites"
+        refused = self.favorite.startswith("refused") and note
+        self.heart.setToolTip(f"{note}. Click to try again" if refused else change if self.known else note)
+        if self.known:
+            self.heart.setCursor(Qt.PointingHandCursor)
+        else:
+            self.heart.unsetCursor()
 
     def render(self, monitor, progress, countdown, error="", *, metadata=None, options=None, compact=True,
-               paused=False, running=True, favorite="unknown"):
-        """One reading. `favorite` is the wallpaper's state in the favorites service."""
+               paused=False, running=True, folder="", favorite="unknown", note=""):
+        """One reading. `favorite` is the state of the wallpaper's `folder` in the favorites
+        service, and `note` why it is not known, or was not changed."""
         wallpaper = getattr(progress, "current", None)
         self._start_change(favorite, wallpaper)
-        self.favorite, self.wallpaper = favorite, wallpaper
+        self.favorite, self.wallpaper, self.folder = favorite, wallpaper, folder
         self.monitor, self.progress, self.countdown = monitor, progress, countdown
         self.paused, self.running = paused, running
         self.options, self.compact = options or {}, compact
@@ -189,7 +236,8 @@ class MonitorRow(QWidget):
         timing = countdown.describe() if countdown is not None and progress is not None else "Timer unknown"
         remaining = f"{words.count(self.remaining)} of {words.count(progress.total)} wallpapers left" if progress else "Playlist unknown"
         liked = FAVORITE_TEXT[glass.is_lit(favorite)]
-        self.setAccessibleName(f"{monitor} · {playlist}")
+        self.setAccessibleName(f"{monitor} · {playlist} · {liked}")
+        liked += f" · {note}" if note else ""
         self.setAccessibleDescription(f"{status} · {timing} · {remaining} · {self.wallpaper_title} · {self.size_text} · {liked}")
         diagram = ("Rear rectangle: playlist progress · front rectangle: wallpaper elapsed"
                    if self.options.get("design", "rectangles") == "rectangles"
@@ -199,6 +247,7 @@ class MonitorRow(QWidget):
                         "Right-click for options · double-click to change view")
         self.setFixedHeight(self.options.get("size", 144) if compact else ROW_HEIGHT)
         self._render_player()
+        self._render_heart(note)
         if not (animations.ENABLED and self.isVisible()):
             self.settle()
         if not animations.ENABLED:
@@ -244,10 +293,11 @@ class MonitorRow(QWidget):
     def _start_change(self, favorite, wallpaper):
         """What a new favorite or wallpaper looks like on its way in."""
         was, now = glass.is_lit(self.favorite), glass.is_lit(favorite)
-        if wallpaper != self.wallpaper or was != now and None in (was, now):
-            kind = "quiet"
-        elif was == now:
+        if wallpaper == self.wallpaper and was == now:
             return
+        asked, self.asked = self.asked, False
+        if wallpaper != self.wallpaper or None in (was, now) or not asked:
+            kind = "quiet"
         else:
             kind = "refused" if favorite.startswith("refused") else "add" if now else "remove"
         if self._glass is None or not (animations.ENABLED and self.isVisible()):
@@ -279,7 +329,7 @@ class MonitorRow(QWidget):
             self._change = None             # the widget took another shape meanwhile
         written = (look, dpr, self.monitor, self.timer_text, self.remaining, self.progress and self.progress.percent,
                    self.progress and self.progress.playlist, self.wallpaper_title, self.size_text, self.favorite,
-                   self.y() > 0, self.hasFocus(), self.changing)
+                   self.y() > 0, self.hasFocus(), self.changing, self.heart.underMouse())
         if written != self._written:
             self._ink, self._written = QPixmap(self._pixels(dpr)), written
             self._ink.setDevicePixelRatio(dpr)
@@ -295,8 +345,12 @@ class MonitorRow(QWidget):
         return QSize(math.ceil(self.width() * dpr), math.ceil(self.height() * dpr))
 
     def _paint_heart(self, painter):
-        centre, side = ((glass.heart_at(self._glass.look.design, self._glass.look.edge), self._glass.look.edge * glass.GLYPH)
-                        if self.compact else (glass.ROW_HEART, glass.ROW_GLYPH))
+        centre, side, place = self._heart_place()
+        if self.known and self.heart.underMouse():
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.color("widget.heart.over"))
+            painter.drawEllipse(centre, place / 2, place / 2)
         glass.paint_heart(painter, centre, side, self.favorite, self.devicePixelRatioF(), self._change)
 
     def paintEvent(self, event):  # noqa: N802
@@ -313,7 +367,9 @@ class MonitorRow(QWidget):
     def _write(self, painter, look):
         """Everything over the glass that is not the heart."""
         # For as long as Steam is slow, or has just refused, that takes the place of the lesser number.
-        word = "Saving…" if self.favorite.startswith("saving") else "Steam refused" if self.favorite.startswith("refused") else ""
+        word = "Saving…" if self.favorite.startswith("saving") else ""
+        if self.favorite.startswith("refused"):
+            word = "Not saved" if self.folder and mark_key(self.folder)[0] == "local" else "Steam refused"
         painter.save()
         if not self.compact:
             painter.translate(glass.ROW_LENS)
@@ -411,6 +467,7 @@ class DesktopWidget(QWidget):
     settings_requested = Signal()
     visibility_changed = Signal(bool)
     player_requested = Signal(str, str)     # "pause" | "play" | "next", the monitor
+    favorite_requested = Signal(str)        # the folder whose favorite is to change
 
     def __init__(self, settings, parent=None, *, profile_key="default", screen=None):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint)
@@ -419,7 +476,9 @@ class DesktopWidget(QWidget):
         self.rows = []
         self.paused = False                 # a pause sent from the Toolkit; the tray sets it
         self.running = True                 # Wallpaper Engine is; the tray sets it
-        self._readings = ([], {}, None, "", (), {})
+        self._readings = ([], {}, None, "", (), {}, {})
+        self._asked = {}                    # the monitor whose heart was last clicked, by folder
+        self._pressed = None                # where a heart was pressed, and its folder
         self._layout_key = None
         self._placing, self._restored, self._offset = True, False, None
         self.setWindowTitle("Wallpaper widget")
@@ -528,9 +587,11 @@ class DesktopWidget(QWidget):
     def _toggle_mode(self):
         self._set_option("mode", "compact" if self.mode == "expanded" else "expanded")
 
-    def render(self, results, countdowns, primary, error="", monitors=(), metadata=None):
+    def render(self, results, countdowns, primary, error="", monitors=(), metadata=None, favorites=None):
+        """`favorites`: for each monitor its wallpaper's folder, that one's state, and
+        why it is not known or was not changed."""
         results = list(results)
-        self._readings = (results, countdowns, primary, error, tuple(monitors), metadata or {})
+        self._readings = (results, countdowns, primary, error, tuple(monitors), metadata or {}, favorites or {})
         readings = {progress.monitor: progress for progress in results}
         binding = self.options.get("monitor", "tray")
         if binding != "tray":
@@ -547,6 +608,7 @@ class DesktopWidget(QWidget):
             self.rows = [MonitorRow(self.content) for _ in names]
             for row in self.rows:
                 row.installEventFilter(self)
+                row.heart.installEventFilter(self)
                 row.player_clicked.connect(self.player_requested.emit)
                 self.row_layout.addWidget(row)
         known = list(dict.fromkeys((*monitors, *readings)))
@@ -557,9 +619,10 @@ class DesktopWidget(QWidget):
             progress = readings.get(name)
             current = getattr(progress, "current", None)
             item = (metadata or {}).get(current, {})
+            folder, favorite, note = (favorites or {}).get(name, NO_WALLPAPER)
             row.render(name, progress, countdowns.get(name), error, metadata=item,
                        options=self.options, compact=self.mode == "compact", paused=self.paused,
-                       running=self.running)
+                       running=self.running, folder=folder, favorite=favorite, note=note)
         layout_key = (self.mode, self.options["size"], len(names))
         if layout_key != self._layout_key:
             self._fit_window()
@@ -570,8 +633,30 @@ class DesktopWidget(QWidget):
         self._sync_light()
         self.update()
 
-    def build_menu(self):
+    def _ask_favorite(self, folder, monitor):
+        self._asked[folder] = monitor
+        self.favorite_requested.emit(folder)
+
+    def play_favorite(self, folder):
+        """The change asked for here is about to show, or to go back: the row whose
+        heart was clicked plays it, any other showing that wallpaper follows quietly."""
+        for row in self.rows:
+            row.asked = row.folder == folder and row.monitor == self._asked.get(folder)
+
+    def _focused_row(self):
+        return next((row for row in self.rows if row.hasFocus()), None)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        row = self._focused_row() or (self.rows[0] if self.mode == "compact" else None)
+        if event.key() != Qt.Key_Space or row is None:
+            super().keyPressEvent(event)
+        elif row.known and not event.isAutoRepeat():
+            self._ask_favorite(row.folder, row.monitor)
+
+    def build_menu(self, row=None):
+        """`row`: the one it is for, or else the one in focus, or the first."""
         menu = QMenu(self)
+        row = row or self._focused_row() or self.rows[0]
 
         def choices(label, key, values):
             submenu = menu.addMenu(label)
@@ -585,12 +670,16 @@ class DesktopWidget(QWidget):
                 action.triggered.connect(lambda _checked=False, k=key, v=value: self._set_option(k, v))
                 group.addAction(action)
 
-        monitor = self.rows[0].monitor if self.rows else ""
+        monitor, folder = row.monitor, row.folder
         pause = menu.addAction("Play all monitors" if self.paused else "Pause all monitors",
                                lambda: self.player_requested.emit("play" if self.paused else "pause", monitor))
         skip = menu.addAction("Next wallpaper", lambda: self.player_requested.emit("next", monitor))
         for action in (pause, skip):
             action.setEnabled(self.running)
+        favorite = menu.addAction(("Remove from favorites" if glass.is_lit(row.favorite) else "Add to favorites")
+                                  + (f" · {monitor}" if len(self.rows) > 1 else ""),
+                                  lambda: self._ask_favorite(folder, monitor))
+        favorite.setEnabled(row.known)
         menu.addSeparator()
         choices("View", "mode", (("Compact", "compact"), ("Expanded", "expanded")))
         choices("Design", "design", (("Rectangles", "rectangles"), ("Rings", "rings")))
@@ -615,16 +704,43 @@ class DesktopWidget(QWidget):
         menu.addAction("Hide widget", self.request_hide)
         return menu
 
-    def show_options(self, position=None):
-        self._menu = self.build_menu()
+    def show_options(self, position=None, row=None):
+        self._menu = self.build_menu(row)
         self._menu.aboutToHide.connect(self._menu.deleteLater)
         self._menu.popup(position if isinstance(position, QPoint) else self.mapToGlobal(self.rect().center()))
 
     def contextMenuEvent(self, event):  # noqa: N802
-        self.show_options(event.globalPos())
+        self.show_options(event.globalPos(), next((row for row in self.rows if row.visibleRegion().contains(
+            row.mapFromGlobal(event.globalPos()))), None))
         event.accept()
 
+    def _heart_event(self, heart, event) -> bool:
+        """A press on a heart is a click or a drag, whichever comes first."""
+        kind, row = event.type(), heart.parent()
+        if kind == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
+            return True                     # the second click of two: it changes nothing back
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self._pressed = event.globalPosition().toPoint(), row.folder
+            return True
+        if self._pressed is None:
+            return False
+        start, folder = self._pressed
+        if kind == QEvent.MouseMove and event.buttons() & Qt.LeftButton:
+            far = (event.globalPosition().toPoint() - start).manhattanLength() >= QApplication.startDragDistance()
+            if far and not self.options["locked"]:
+                self._pressed = None
+                self._start_move(event)
+            return True
+        if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            self._pressed = None
+            if row.known and row.folder == folder and heart.rect().contains(event.position().toPoint()):
+                self._ask_favorite(folder, row.monitor)
+            return True
+        return False
+
     def eventFilter(self, watched, event):  # noqa: N802
+        if isinstance(watched, _Heart) and self._heart_event(watched, event):
+            return True
         if event.type() == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
             self._toggle_mode()
             return True

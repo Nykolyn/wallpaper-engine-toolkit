@@ -679,7 +679,9 @@ release job to download them. Published release assets are retained separately.
 | `test_keyboard.py` | every page in every made-up state: Tab down the sidebar, the header, the page in reading order and the status line, never stuck in a table; Ctrl+number and Ctrl+F; focus rings for the keyboard only; a name on every IconButton, chip, nav item and list; no text under 10 px or dimmer than `text.lo`; spinners at rest with motion off; nothing on the wallpaper disk from the GUI thread (`gui_guard.py`, on from the first import) |
 | `test_kit_data.py` | the formats; a PathField checked on a worker; a per-clip TagSelect's three states; MonitorView to card; TableModel groups, sorting and zebra; 33 000 rows built under 100 ms and only visible rows painted; a ButtonsCell's slots, clicks, marks, tool tips and double-click; local previews cached by path and time; no file-system call on the GUI thread |
 | `test_kit_marks.py` | the favorite's mark: a shape for each state with colour taken away; its click, never the row's, and Ctrl+D; what a screen reader hears; the light on selected, dimmed and hovered rows; adding and removing over that cell alone, on a timer that stops, and none with motion off; sorting by it; the same on a grid's cards |
-| `test_widget_living.py` | the desktop widget's glass: the light's seam, its clock driven by hand, easing to rest and on; the timer for a playing wallpaper with a known timer only, never hidden or with motion off; a tick that draws no text and no shape; transparent outside the lenses; words at 4.5:1 and the heart at 3:1 at 24 places of the light on four desktops; the changes |
+| `test_widget_living.py` | the desktop widget's glass: the light's seam, its clock driven by hand, easing to rest and on; the timer for a playing wallpaper with a known timer only, never hidden or with motion off; a tick that draws no text and no shape; transparent outside the lenses; words at 4.5:1 and the heart at 3:1 at 24 places of the light on four desktops; the changes, played in full only by the row whose heart was clicked |
+| `test_widget_controls.py` | showing and hiding the widget and starting with Windows, without a process or a registry; the Widget page; the heart under real mouse events: a click on release, a drag, a double-click, a locked widget; Space and the menu |
+| `test_widget_lifecycle.py` | the tray's widgets over a made-up feed and clock; each folder's favorite, a refusal's reason, a change by another process, and nothing asked of the file or of Steam while no widget is shown |
 | `test_animations.py` | motion, by sampling real widgets over real time; the curve, the loops, reduced motion |
 | `test_steam_api.py` | the Web API client and its cache |
 | `test_authors_store.py` | the authors database: transactions, snapshots, pruning, the second folder, restoring, damaged files |
@@ -936,9 +938,10 @@ spinners.
   once, so a computer that slept does not make the light jump. A change of favorite
   or wallpaper plays on the same timer, at a frame each 16 ms while it lasts, and
   one taken back half-way goes on from what is on screen. At 150 %, offscreen, a tick
-  costs 0.2–0.3 ms in Compact. In Expanded it grows with every favorite's row, whose
-  whole width moves, Pause and Next with it (they are prepared pictures too): 0.35 ms
-  for one, 0.65 for two, 0.95 for three. The budget is 1 ms, so a fourth is over it.
+  costs 0.2–0.3 ms on average in Compact. In Expanded it grows with every favorite's row, whose
+  whole width moves, Pause and Next with it (they are prepared pictures too): a mean
+  of 0.35 ms for one, 0.65 for two, 0.95 for three, whose p95 is 1.04 (Rectangles) to
+  1.12 ms (Rings). The budget is 1 ms, so a fourth is over it.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).

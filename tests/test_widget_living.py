@@ -59,11 +59,13 @@ class Desk:
         self.favorite = favorite
         self.tell()
 
-    def tell(self):
-        render = drawing.MonitorRow.render
-        with patch.object(drawing.MonitorRow, "render",
-                          lambda row, *args, **kwargs: render(row, *args, favorite=self.favorite, **kwargs)):
-            self.widget.render(self.readings, self.clocks, self.readings[0])
+    def tell(self, clicked=True):
+        """`clicked`: a new favorite was asked for on these rows' own hearts."""
+        for row in self.widget.rows:
+            row.asked = clicked
+        self.widget.render(self.readings, self.clocks, self.readings[0],
+                           favorites={p.monitor: (f"X:/workshop/content/431960/{p.monitor[-1]}", self.favorite, "")
+                                      for p in self.readings})
 
     def show(self):
         self.widget.show()
@@ -361,13 +363,18 @@ def unknown(desk):
     desk.clocks["Monitor1"].known = False
 
 
+def pointed(desk):
+    desk.widget.rows[0].heart.setAttribute(Qt.WA_UnderMouse)
+
+
 def nearly(desk):
     """Every word on a filled part."""
     desk.readings[0].seen, desk.readings[0].percent = 200, 99
     desk.clocks["Monitor1"].running = 597
 
 
-for name, change in (("nearly full", nearly), ("paused", paused), ("finished", done), ("timer unknown", unknown)):
+for name, change in (("nearly full", nearly), ("paused", paused), ("finished", done), ("timer unknown", unknown),
+                     ("pointer over", pointed)):
     for design in DESIGNS:
         for mode in ("compact", "expanded"):
             for favorite in ("on", "off"):
@@ -442,6 +449,63 @@ check("of 400 ms", row._change is not None)
 desk.widget._advance(110)
 check("and over", row._change is None)
 desk.widget.close()
+
+for was, now in (("on", "off"), ("off", "on"), ("saving-on", "refused-off")):
+    desk = Desk(favorite=was).show()
+    desk.favorite = now
+    desk.tell(clicked=False)
+    check(f"{was} to {now}, clicked in another widget or in the window: a quiet cross-fade",
+          desk.widget.rows[0]._change.kind == "quiet")
+    desk.widget.close()
+
+desk = Desk(mode="expanded", monitors=2, favorite="off").show()
+rows = desk.widget.rows
+folder = "X:/both"
+
+
+def both(state):
+    desk.widget.render(desk.readings, desk.clocks, desk.readings[0],
+                       favorites={p.monitor: (folder, state, "") for p in desk.readings})
+    return [row._change and row._change.kind for row in rows]
+
+
+def ended():
+    desk.widget._advance(250)
+    desk.widget._advance(250)
+
+
+for row in rows:
+    row.asked = False
+both("off")
+ended()
+desk.widget.favorite_requested.connect(desk.widget.play_favorite)       # the tray's part
+desk.widget._ask_favorite(folder, "Monitor2")
+check("two monitors with one wallpaper: only the heart that was clicked plays", both("saving-on") == ["quiet", "add"])
+ended()
+desk.widget.play_favorite(folder)
+check("also when Steam refuses", both("refused-off") == ["quiet", "refused"])
+ended()
+check("the next change, made elsewhere, is quiet in both", both("on") == ["quiet", "quiet"])
+desk.widget.close()
+
+for design in DESIGNS:
+    for mode in ("compact", "expanded"):
+        for state in ("on", "off", "unknown"):
+            desk = Desk(design, mode, favorite=state)
+            heart = desk.widget.rows[0].heart
+            plain = desk.image()
+            heart.setAttribute(Qt.WA_UnderMouse)
+            over = desk.image()
+            box = heart.rect().translated(heart.mapTo(desk.widget, QPoint()))
+            for image in (plain, over):         # apart from the heart's own place
+                painter = QPainter(image)
+                painter.setCompositionMode(QPainter.CompositionMode_Clear)
+                painter.fillRect(box.adjusted(-1, -1, 1, 1), Qt.black)
+                painter.end()
+            heart.setAttribute(Qt.WA_UnderMouse, False)
+            check(f"{design} {mode} {state}: the pointer lights the place around the heart, if it takes a click",
+                  plain == over and (desk.image() != (heart.setAttribute(Qt.WA_UnderMouse), desk.image())[1])
+                  == (state != "unknown"))
 
 # The keyboard's ring, or a click, takes nothing from the heart.
 for design in DESIGNS:
