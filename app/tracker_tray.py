@@ -68,9 +68,9 @@ TRAY_POLL_SECONDS = 2
 CLOCK_TICK_MS = 1000
 # A restart found later than this (the tray was not running) is not news any more.
 RESTART_NOTICE_SECONDS = 15 * 60
-# Steam's list of favorites is read when it is a day old. The minute more: a list read
-# at the last time of asking must be past the day by the next.
-FAVORITES_FIRST_SECONDS, FAVORITES_EVERY_SECONDS = 60, 24 * 3600 + 60
+# How often the service is asked to read Steam's list of favorites. It leaves one that is
+# less than a day old alone; Steam is often not up yet a minute after logon.
+FAVORITES_FIRST_SECONDS, FAVORITES_EVERY_SECONDS = 60, 3600
 # The icon's fill is the time to the next wallpaper change, which moves by the
 # second, so the icon is redrawn only when the fill crosses one of
 # ``tray_icon.FILL_STEPS``: whole pixels of the largest size, a new icon every
@@ -142,6 +142,7 @@ class TrackerTray:
         app.aboutToQuit.connect(self.favorites.stop)
         self._poll_favorites = False        # every other tick
         self._read_favorites_at = time.monotonic() + FAVORITES_FIRST_SECONDS
+        self._read_failure = ""             # why the last read failed, as logged
         self._refusals: dict[str, str] = {}         # why, by folder
         self._clicked: dict[str, str] = {}          # the widget a folder's heart was last clicked in
         self.countdowns: dict[str, Countdown] = {}
@@ -165,8 +166,8 @@ class TrackerTray:
         self.favorites.refused.connect(self._refusals.__setitem__)
         self.favorites.mark_changed.connect(self._play_favorite)
         self.favorites.changed.connect(self._render_widget)
-        self.favorites.read_failed.connect(
-            lambda reason: log(f"favorites: Steam's list was not read: {reason}"))
+        self.favorites.read_failed.connect(self._on_favorites_read)
+        self.favorites.read_done.connect(self._on_favorites_read)
 
         self.icon = QSystemTrayIcon(tray_icon(UNKNOWN))
         self.icon.setToolTip(DISPLAY_NAME)
@@ -254,6 +255,12 @@ class TrackerTray:
             what = "Steam refused the change" if mark_key(folder)[0] == "steam" else "The change was not saved"
             note = f"{what}: {self._refusals.get(folder, '')}".rstrip(".")
         return folder, state, note
+
+    def _on_favorites_read(self, failure: str = "") -> None:
+        """A failure is one line in the log, not one every hour."""
+        if failure and failure != self._read_failure:
+            log(f"favorites: Steam's list was not read: {failure}")
+        self._read_failure = failure
 
     def _toggle_favorite(self, key: str, folder: str) -> None:
         self._clicked[folder] = key

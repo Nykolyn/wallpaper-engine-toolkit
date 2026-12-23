@@ -157,7 +157,7 @@ check("and asks for play", asked[-1] == ("play", "Monitor1"))
 player_menu = widget.build_menu()
 texts = [a.text() if not a.isSeparator() else "-" for a in player_menu.actions()][:4]
 check("the menu starts with the player, and the favorite is third",
-      texts == ["Play all monitors", "Next wallpaper", "Add to favorites · Monitor0", "-"])
+      texts == ["Play all monitors", "Next wallpaper · Monitor0", "Add to favorites · Monitor0", "-"])
 player_menu.actions()[1].trigger()
 check("its Next is for the first row's monitor", asked[-1] == ("next", widget.rows[0].monitor))
 widget.running = False

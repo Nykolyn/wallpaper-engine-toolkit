@@ -53,9 +53,9 @@ heart takes no click and its tool tip says why: Steam's list has not been read, 
 favorites cannot be read, or there is no wallpaper on the monitor.
 
 A change made in the window shows here within about two seconds. While a widget is
-shown, the tracker also reads Steam's list if nobody did for a day: a minute after
-it starts at the earliest, and then once a day. Without Steam the last list stays,
-and `data/tracker.log` has a line about it.
+shown, the tracker also reads Steam's list if nobody did for a day: it looks a minute
+after it starts at the earliest, and then every hour. Without Steam the last list
+stays, `data/tracker.log` has a line about it, and the tracker tries again later.
 
 **The light moves while the wallpaper plays** and its timer is known: soft bands
 of these colours travel the way progress does, left to right across the
@@ -101,7 +101,9 @@ ordinary windows. These choices are independent for each widget.
 **Expanded** rows carry two round buttons: ⏸ pauses every monitor (then ▶
 plays them again) and ⏭ skips to the next wallpaper on that row's monitor.
 **Compact** keeps them out of the way: they are the first two items of the
-right-click menu, which is for the row under the pointer in Expanded. See [Player controls](tracker.md#player-controls).
+right-click menu. In Expanded the menu is for the row under the pointer or the
+focused one, and with several rows **Next wallpaper** and the favorite item name its
+monitor. See [Player controls](tracker.md#player-controls).
 
 Right-click a widget for its controls, or open the same menu with the Menu key,
 Shift+F10 or Enter. Double-click switches compact/expanded mode. Drag an unlocked

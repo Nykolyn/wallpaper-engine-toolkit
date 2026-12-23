@@ -317,8 +317,12 @@ with patch.object(tracker_tray, "log", said.append), \
     for _ in range(3):
         tray._tick_clock()
     assert reads() == [("refresh", False)], "a minute after the start, unforced"
-    now[0] += 24 * 3600
+    now[0] += 3598
     tray._tick_clock()
+    assert len(reads()) == 1
+    now[0] += 2
+    tray._tick_clock()
+    assert reads() == [("refresh", False)] * 2, "and every hour: the service itself leaves a fresh list alone"
     tray._set_widget_visible(False)
     now[0] += 24 * 3600
     count = len(service.calls)
@@ -328,11 +332,15 @@ with patch.object(tracker_tray, "log", said.append), \
     tray._set_widget_visible(True)
     for _ in range(3):
         tray._tick_clock()
-    assert len(reads()) == asked + 1, "shown again a day later, once"
+    assert len(reads()) == asked + 1, "shown again, once"
     said.clear()
     tray.icon.showMessage = lambda *a: said.append("a balloon")
     service.end_read("Steam is not running")
-    assert said == ["favorites: Steam's list was not read: Steam is not running"]
+    service.end_read("Steam is not running")
+    assert said == ["favorites: Steam's list was not read: Steam is not running"], "once, not every hour"
+    service.end_read()
+    service.end_read("Steam is not running")
+    assert len(said) == 2, "and again after a read that worked"
     for window in tray.widgets.values():
         window.close()
 print("PASS the tray's widgets show each folder's favorite, change it, say why not, and ask only while seen")

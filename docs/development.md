@@ -941,7 +941,11 @@ spinners.
   costs 0.2–0.3 ms on average in Compact. In Expanded it grows with every favorite's row, whose
   whole width moves, Pause and Next with it (they are prepared pictures too): a mean
   of 0.35 ms for one, 0.65 for two, 0.95 for three, whose p95 is 1.04 (Rectangles) to
-  1.12 ms (Rings). The budget is 1 ms, so a fourth is over it.
+  1.12 ms (Rings). The budget is 1 ms, so a fourth is over it. These figures leave out
+  handing the picture to Windows. On a real desktop (150 %, 2026-12-23, one widget in a
+  process) Rectangles in Compact took 2.9 % of one core, Rings 2.5 %, Expanded with two
+  rows 2.5 %, and the same Expanded with animations off 1.3 %: the light itself is about
+  1.2–1.6 % of one core.
 
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).

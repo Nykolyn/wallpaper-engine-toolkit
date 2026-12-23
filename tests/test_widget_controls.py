@@ -584,6 +584,45 @@ QToolTip.hideText()
 other.close()
 hearts.close()
 
+hearts = Hearts("expanded")
+QTest.mouseMove(hearts.window, QPoint(200, 60))
+QTest.mouseMove(hearts.window, hearts.heart(1))
+app.processEvents()
+shown = hearts.widget.testAttribute(Qt.WA_AlwaysShowToolTips)
+hearts.widget._toggle_mode()
+check("rows made anew under the pointer do not leave the widget's own tool tip on",
+      shown and not hearts.widget.testAttribute(Qt.WA_AlwaysShowToolTips))
+hearts.close()
+
+hearts = Hearts()
+widget, heart = hearts.widget, hearts.widget.rows[0].heart
+
+
+def let_go():
+    """The button comes up over the heart, for a press that is no longer one."""
+    QTest.mouseRelease(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+    return not hearts.asked and not widget._position_timer.isActive()
+
+
+QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+widget.hide()
+widget.show()
+app.processEvents()
+widget._position_timer.stop()
+check("a heart pressed as the widget was hidden is not clicked later", let_go())
+QTest.mousePress(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+widget.show_options()
+widget._menu.close()
+check("nor one pressed as the menu opened", let_go())
+QTest.mouseDClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
+check("the end of a double-click on the heart is no move", hearts.asked == ["X:/walls/1"]
+      and not widget._position_timer.isActive())
+hearts.asked.clear()
+QTest.mousePress(heart, Qt.LeftButton)
+QTest.mouseDClick(heart, Qt.LeftButton)
+check("and leaves no press behind", widget._pressed is None)
+hearts.close()
+
 hearts = Hearts(locked=True)
 before = hearts.widget.pos()
 QTest.mouseClick(hearts.window, Qt.LeftButton, Qt.NoModifier, hearts.heart())
@@ -609,10 +648,14 @@ QTest.keyClick(hearts.widget, Qt.Key_Space)
 check("with no row in focus it changes nothing", not hearts.asked)
 menu = hearts.widget.build_menu(hearts.widget.rows[1])
 check("the menu's third item names the monitor when there are several",
-      [a.text() for a in menu.actions()][:3] == ["Pause all monitors", "Next wallpaper", "Add to favorites · Monitor2"]
+      [a.text() for a in menu.actions()][:3] == ["Pause all monitors", "Next wallpaper · Monitor2", "Add to favorites · Monitor2"]
       and menu.actions()[2].isEnabled())
 menu.actions()[2].trigger()
 check("it changes that monitor's", hearts.asked == ["X:/walls/2"])
+skipped = []
+hearts.widget.player_requested.connect(lambda *what: skipped.append(what))
+menu.actions()[1].trigger()
+check("and Next is that monitor's too", skipped == [("next", "Monitor2")])
 with patch.object(hearts.widget, "show_options") as options:
     row = hearts.widget.rows[1]
     at = row.mapTo(hearts.widget, QPoint(200, 60))
@@ -629,6 +672,17 @@ with patch.object(hearts.widget, "_menu", create=True):
     QTest.keyClick(hearts.widget.rows[0], Qt.Key_Return)
     check("Enter still opens the menu", hearts.widget._menu.isVisible())
     hearts.widget._menu.close()
+menu = hearts.widget.build_menu()
+hearts.asked.clear()
+hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
+hearts.tell()
+menu.actions()[2].trigger()
+check("a mark changed from elsewhere under the open menu is not turned into the opposite of its words",
+      not hearts.asked)
+hearts.state["X:/walls/1"] = not hearts.state["X:/walls/1"]
+hearts.tell()
+menu.actions()[2].trigger()
+check("while one that is again what the menu says is changed", hearts.asked == ["X:/walls/1"])
 hearts.state["X:/walls/1"] = None
 hearts.asked.clear()
 hearts.tell()

@@ -605,6 +605,7 @@ class DesktopWidget(QWidget):
                 self.row_layout.removeWidget(row)
                 row.hide()
                 row.deleteLater()
+            self.setAttribute(Qt.WA_AlwaysShowToolTips, False)      # a heart that goes gets no leaveEvent
             self.rows = [MonitorRow(self.content) for _ in names]
             for row in self.rows:
                 row.installEventFilter(self)
@@ -670,15 +671,20 @@ class DesktopWidget(QWidget):
                 action.triggered.connect(lambda _checked=False, k=key, v=value: self._set_option(k, v))
                 group.addAction(action)
 
-        monitor, folder = row.monitor, row.folder
+        monitor, folder, liked = row.monitor, row.folder, glass.is_lit(row.favorite)
+        whose = f" · {monitor}" if len(self.rows) > 1 else ""
         pause = menu.addAction("Play all monitors" if self.paused else "Pause all monitors",
                                lambda: self.player_requested.emit("play" if self.paused else "pause", monitor))
-        skip = menu.addAction("Next wallpaper", lambda: self.player_requested.emit("next", monitor))
+        skip = menu.addAction("Next wallpaper" + whose, lambda: self.player_requested.emit("next", monitor))
         for action in (pause, skip):
             action.setEnabled(self.running)
-        favorite = menu.addAction(("Remove from favorites" if glass.is_lit(row.favorite) else "Add to favorites")
-                                  + (f" · {monitor}" if len(self.rows) > 1 else ""),
-                                  lambda: self._ask_favorite(folder, monitor))
+
+        def change():
+            # The mark may have changed under the open menu: asking then does the opposite of its words.
+            if any(folder == at and glass.is_lit(state) is liked for at, state, _note in self._readings[6].values()):
+                self._ask_favorite(folder, monitor)
+
+        favorite = menu.addAction(("Remove from favorites" if liked else "Add to favorites") + whose, change)
         favorite.setEnabled(row.known)
         menu.addSeparator()
         choices("View", "mode", (("Compact", "compact"), ("Expanded", "expanded")))
@@ -705,6 +711,7 @@ class DesktopWidget(QWidget):
         return menu
 
     def show_options(self, position=None, row=None):
+        self._pressed = None
         self._menu = self.build_menu(row)
         self._menu.aboutToHide.connect(self._menu.deleteLater)
         self._menu.popup(position if isinstance(position, QPoint) else self.mapToGlobal(self.rect().center()))
@@ -718,12 +725,13 @@ class DesktopWidget(QWidget):
         """A press on a heart is a click or a drag, whichever comes first."""
         kind, row = event.type(), heart.parent()
         if kind == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
-            return True                     # the second click of two: it changes nothing back
+            self._pressed = None            # the second click of two: it changes nothing back
+            return True
         if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             self._pressed = event.globalPosition().toPoint(), row.folder
             return True
-        if self._pressed is None:
-            return False
+        if self._pressed is None:           # let go after no click and no move: no place to save
+            return kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and self._offset is None
         start, folder = self._pressed
         if kind == QEvent.MouseMove and event.buttons() & Qt.LeftButton:
             far = (event.globalPosition().toPoint() - start).manhattanLength() >= QApplication.startDragDistance()
@@ -866,6 +874,7 @@ class DesktopWidget(QWidget):
 
     def hideEvent(self, event):  # noqa: N802
         super().hideEvent(event)
+        self._pressed = None
         self._light.stop()
         for row in self.rows:
             row.settle()
