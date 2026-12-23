@@ -152,8 +152,10 @@ In this order, which is the order the page and the log show:
    has goes to the duplicates folder instead — duplicates are set aside here,
    not after the move.
 3. **Draw and move the new batch in**, choosing distinct wallpapers weighted
-   by Remaining. Each successful incoming move spends one appearance. Smaller
-   tail batches drain the cycle before quotas are restored for the next one.
+   by Remaining, after first filling the [shares](#shares-of-a-batch) kept for
+   favorites and for Multiplier above 1. Each successful incoming move spends one
+   appearance. Smaller tail batches drain the cycle before quotas are restored
+   for the next one.
 4. **Rebuild the playlist in Wallpaper Engine** and start it again — only with
    the switch on.
 
@@ -323,7 +325,10 @@ Both are in the [data folder](configuration.md#where-things-live) with
 everything else. (Until 3.0.0 a source run kept them apart, in
 `app/engines/data/`, the way the standalone tool did.)
 
-- `data/config.json` — the five settings above.
+- `data/config.json` — the settings above and the two
+  [shares of a batch](#shares-of-a-batch): `favorite_share` and
+  `multiplier_share` (default 10), each with `favorite_unit` /
+  `multiplier_unit`, `percent` (the default) or `number`.
 - `data/history.json` — one record per run: which folders moved,
   which were duplicates, how many came back, what failed.
 - `data/multipliers.json` — permanent multipliers, an optional cycle
@@ -377,7 +382,8 @@ version is kept through a save.
 - **Its record in `history.json`**, in the shape every version since 1.0 reads.
 - **An entry in `run_meta.json`**, by the run's id: when it started and
   finished and how long it took, how it ended (*clean*, *with problems*,
-  *stopped*, *failed*), the batch asked for, how many `[protected]` folders
+  *stopped*, *failed*), the batch asked for, how many favorites came in and how
+  many others with a Multiplier above 1, how many `[protected]` folders
   stayed, which folders failed in the return and which in the move, what
   happened to the playlist, when each step ended, its log file, and each
   retry. Kept apart because a version before 3.0.0 reads a record with a key
@@ -428,3 +434,29 @@ selection settings until its next run.
 
 Consolidating existing physical copies is a separate one-time manual operation.
 The Rotator only selects wallpapers and edits their multiplier quotas.
+
+### Shares of a batch
+
+A batch keeps a guaranteed minimum for **favorites** and for wallpapers **with a
+Multiplier** above 1, by default 10 % each. A share is a percentage of the batch,
+rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
+0 reserves nothing.
+
+1. Favorites with quota are drawn first, weighted by Remaining.
+2. Then wallpapers with a Multiplier above 1 and quota, from those not yet drawn.
+   One that is both counts as a favorite.
+3. The rest of the batch is drawn from everything left, so more of either can
+   come in than its share. The batch is then shuffled, so a run stopped part-way
+   is a mix.
+
+`[protected]` folders stay where they are and count towards neither. A share
+follows the quotas like any draw: a favorite with nothing Remaining is not
+drawn, and on a new cycle everyone is back. When there are too few to fill a
+share the ordinary draw fills the gap; when the two ask for more than the batch,
+favorites are filled first. The run's log says the split (*20 favorites · 20 with
+a Multiplier · 160 drawn from the rest*) and any shortage.
+
+Favorites here are the local marks in `data/favorites.sqlite`; a rotation never
+asks Steam. If that file cannot be read the run goes ahead with no favorites
+reserved, and the log warns. A [retry](#how-a-run-goes) only moves the folders
+that failed; no share applies to it.

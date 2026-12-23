@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **A rotation brings a share of favorites and of wallpapers with a
+  Multiplier.** At least 10 % of each batch is drawn from favorites with quota
+  and 10 % from wallpapers with a Multiplier above 1; `config.json` takes other
+  percentages or plain numbers, and 0 reserves nothing. A shortage is filled
+  by the ordinary draw and said in the run's log.
+
 ## [4.11.9] - 2026-12-20
 
 ### Fixed

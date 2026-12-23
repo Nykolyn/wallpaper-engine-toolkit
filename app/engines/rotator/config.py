@@ -40,6 +40,8 @@ KEEP_SNAPSHOTS = 30
 # few times before the save is given up.
 REPLACE_TRIES = 8
 REPLACE_WAIT = 0.05
+# The largest share of a batch that can be asked for, by the unit it is in.
+SHARE_LIMITS = {"percent": 100, "number": 100_000}
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -98,6 +100,12 @@ class Config:
         default_factory=lambda: steam_paths.as_text(steam_paths.known(steam_paths.myprojects_dir)))
     duplicates: str = ""
     count: int = 1000
+    # The least a batch brings of favorites, and of wallpapers with a Multiplier
+    # above 1: a percentage of the batch, or a number of wallpapers.
+    favorite_share: int = 10
+    favorite_unit: str = "percent"
+    multiplier_share: int = 10
+    multiplier_unit: str = "percent"
     # Close Wallpaper Engine for the move, refill the playlist built from the
     # previous rotation with the new set, and start it again on a fresh pass.
     refresh_playlist: bool = True
@@ -185,7 +193,11 @@ class Config:
         for name in known:
             value, default = data.get(name, getattr(defaults, name)), getattr(defaults, name)
             # bool is an int to isinstance, and neither may pass for the other.
-            if type(default) is bool:
+            if name.endswith("_share"):
+                ok = type(value) is int and value >= 0      # 0 reserves nothing
+            elif name.endswith("_unit"):
+                ok = isinstance(value, str) and value in SHARE_LIMITS
+            elif type(default) is bool:
                 ok = type(value) is bool
             elif type(default) is int:
                 ok = type(value) is int and value > 0
@@ -194,6 +206,11 @@ class Config:
             values[name] = value if ok else default
             if ok and name in data:
                 defaulted.discard(name)
+        for kind in ("favorite", "multiplier"):
+            share = f"{kind}_share"
+            if values[share] > SHARE_LIMITS[values[f"{kind}_unit"]]:
+                values[share] = getattr(defaults, share)
+                defaulted.add(share)
         c = cls(**values)
         c._extra = {k: v for k, v in data.items() if k not in known}
         c._defaulted = defaulted

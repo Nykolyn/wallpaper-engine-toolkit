@@ -25,7 +25,7 @@ build that must not see the real data.
 data/
 ├── data-folder.json        marks this as the data folder, and says where it was moved from
 ├── suite.json              Creator, Review and Tracker settings
-├── config.json             the Rotator's five settings
+├── config.json             the Rotator's settings
 ├── multipliers.json        Persistent multipliers and cycle baseline
 ├── favorites.sqlite        favorites of local copies, Steam's favorites as last read
 ├── history.json            one record per rotation run
@@ -130,7 +130,8 @@ Since 3.4.1.
 
 **`run_meta.json`**, beside `history.json`: an entry per run, by its id —
 when it started and finished, how it ended (`clean`, `problems`, `stopped`,
-`failed`), the batch it was asked for, which folders failed in which step, what
+`failed`), the batch it was asked for, how many favorites it moved in
+(`favorites`) and how many others with a Multiplier above 1 (`multiplied`), which folders failed in which step, what
 happened to Wallpaper Engine's playlist, when each step ended, its log file, and
 any retry. The history itself keeps the shape every older build reads; see
 [the Rotator](rotator.md#what-a-run-leaves-behind). Written whole, like the
@@ -157,6 +158,8 @@ each through its own code, and they stay two files.
 | myprojects | [Settings](settings.md#folders) | `config.json` (`destination`) | detected |
 | Duplicates | [Settings](settings.md#folders) | `config.json` (`duplicates`) | empty — pick it |
 | Folders per run | [Settings](settings.md#folders) | `config.json` (`count`) | 1000 |
+| Favorites in a batch | [Rotator](rotator.md#shares-of-a-batch) | `config.json` (`favorite_share`, from 0; `favorite_unit`, `percent` or `number`) | 10 `percent` |
+| With a Multiplier in a batch | [Rotator](rotator.md#shares-of-a-batch) | `config.json` (`multiplier_share`, from 0; `multiplier_unit`, `percent` or `number`) | 10 `percent` |
 | Rebuild Wallpaper Engine's playlist | [Rotator](rotator.md#wallpaper-engines-playlist) | `config.json` (`refresh_playlist`) | on |
 | Creator source | [Settings](settings.md#folders) | `suite.json` (`creator.source`) | empty — pick it |
 | Creator output | [Settings](settings.md#folders) | `suite.json` (`creator.target`) | `myprojects`, detected |
