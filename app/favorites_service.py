@@ -42,6 +42,8 @@ class FavoritesService(QObject):
     # which read of Steam's list has ended (0: none).
     _arrived = Signal(object, object, str, int)
     _marked = Signal(int)
+    copies_failed = Signal(str)         # why they did not
+    _unmarked = Signal(str)
 
     LINGER = 1.5            # seconds the Steam connection outlives a click
     REFUSED_MS = 5000
@@ -81,9 +83,11 @@ class FavoritesService(QObject):
         self._owed: dict[str, tuple[bool, bool]] = {}           # Steam did, the file has not: on, gone
         self._accepted = 0                                      # changes Steam has made for us
         self._failed_at: float | None = None
+        self._copies_failed_at: float | None = None
 
         self._arrived.connect(self._receive)
         self._marked.connect(self.copies_marked)
+        self._unmarked.connect(self.copies_failed)
         self._thread = threading.Thread(target=self._work, daemon=True, name="favorites")
         self._thread.start()
 
@@ -341,14 +345,18 @@ class FavoritesService(QObject):
         if self._look():
             self._tell()
         seen = self._latest
-        if seen.problem or seen.steam is None or seen.imported:
+        if (seen.problem or seen.steam is None or seen.imported
+                or _within(self._copies_failed_at, self._clock(), self.RETRY_AFTER)):
             return
         names = {identity(name) for folders in roots
                  for name in copies_of_favorites(seen.steam, folders)}
         try:
             done = self._store.import_copies(names)
-        except OSError:
-            return                      # still pending, so it is asked for again
+        except OSError as err:          # still pending, so asked for again, but not at once
+            self._copies_failed_at = self._clock()
+            if not self._stopped():
+                self._unmarked.emit(str(err))
+            return
         if self._look():
             self._tell()
         if done and names and not self._stopped():

@@ -156,7 +156,8 @@ the ones in Steam: Steam is not asked and need not be running. The
 Copies made before there were hearts get theirs once, when Steam's list has been
 read whole and the folders have been walked: a copy whose name, or the id in its
 `project.json`, is in that list becomes a favorite, and a message says how many.
-A heart removed after that does not come back.
+A heart removed after that does not come back. If the marks cannot be written,
+the status line says so and they are tried again no sooner than an hour later.
 
 - **Favorites** beside the filter leaves the favorites of the view, together with
   the filter's words, and says how many there are, as the table's footer then

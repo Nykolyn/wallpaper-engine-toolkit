@@ -585,6 +585,36 @@ def test_copies_wait_for_a_whole_read():
         wait_for(lambda: c.service.copies_pending)
 
 
+def test_a_failed_mark_of_copies_waits_and_says_so():
+    with Case("copiesfail", listed=("1",)) as c:
+        marked, failed, tried = [], [], []
+        c.service.copies_marked.connect(marked.append)
+        c.service.copies_failed.connect(failed.append)
+        real = c.store.import_copies
+
+        def broken(names):
+            tried.append(1)
+            raise OSError("favorites.sqlite could not be used: locked")
+        c.store.import_copies = broken
+        roots = [{"1": FolderInfo("1")}]
+
+        def ask(name):
+            c.service.import_copies(roots)
+            c.service.toggle("X:/reserve/" + name)      # served after it
+            wait_for(lambda: c.store.snapshot().is_local(name))
+            qt.processEvents()
+
+        ask("a")
+        wait_for(lambda: failed)
+        ask("b")
+        assert len(tried) == 1 and failed == ["favorites.sqlite could not be used: locked"]
+        c.store.import_copies = real
+        c.ahead = module.FavoritesService.RETRY_AFTER + 1
+        ask("c")
+        wait_for(lambda: marked)
+        assert marked == [1]
+
+
 if __name__ == "__main__":
     try:
         for name, test in list(globals().items()):

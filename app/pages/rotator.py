@@ -2252,6 +2252,7 @@ class RotatorPage(Page):
     def _start_library(self) -> None:
         if self._fixture is not None or self._library is not None:
             return
+        self._walked = None             # only the newest walk's folders are whole
         self._set_roots()
         roots = [r for r in (self.config.source, self.config.destination) if folder_is_set(r)]
         self._library_roots = (self.config.source, self.config.destination)
@@ -2308,7 +2309,8 @@ class RotatorPage(Page):
         self._repaint_timer.start()
 
     def _library_walked(self, report) -> None:
-        if report.complete and not report.missing:
+        # a replaced worker's signal can still be on its way
+        if self.sender() is self._library and report.complete and not report.missing:
             self._walked = self._library_roots
             self._mark_copies()
 

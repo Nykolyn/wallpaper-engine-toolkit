@@ -1124,6 +1124,54 @@ wait_for(lambda: imports(gone), 1000)
 check("a set folder that is not there holds it back", imports(gone) == [])
 page_gone._stop_library(wait=True)
 
+class Walk(page_module.LibraryIndexWorker):
+    """A walk that ends when the test says."""
+
+    def start(self):
+        pass
+
+    def end(self, complete=True):
+        self.walked.emit(SimpleNamespace(complete=complete, missing=[]))
+
+
+real_walk, page_module.LibraryIndexWorker = page_module.LibraryIndexWorker, Walk
+held = FakeFavorites()
+page_held = old_page(held)
+page_held._start_library()
+page_held._library.end()
+held.copies_pending = True
+page_held._stop_library()                   # a rotation, and after it
+page_held._start_library()
+held.changed.emit()
+check("an earlier walk counts for nothing once another has begun", imports(held) == [])
+page_held._library.end()
+check("which hands the folders over when it ends, once", len(imports(held)) == 1)
+
+page_held._stop_library()
+page_held._start_library()
+replaced = page_held._library
+told = threading.Thread(target=replaced.end)    # ends, and is replaced before the window hears
+told.start()
+told.join()
+page_held._stop_library()
+page_held._start_library()
+app.processEvents()
+check("nor does the end of a walk that was replaced, told late", len(imports(held)) == 1)
+page_held._library.end(complete=False)
+held.changed.emit()
+check("a cancelled walk holds the import back", len(imports(held)) == 1)
+
+for tool in ("cleaner", "reserve"):
+    job = svc.jobs.start(tool, "Made-up work")
+    before = len(imports(held))
+    page_held._library.end()
+    held.changed.emit()
+    check(f"a running {tool} job holds it back", len(imports(held)) == before)
+    job.finish("clean")
+    check(f"until the {tool} job ends", len(imports(held)) > before)
+page_held._stop_library()
+page_module.LibraryIndexWorker = real_walk
+
 # ==== the shares of a batch ====================================================================
 
 print("-- the shares --")

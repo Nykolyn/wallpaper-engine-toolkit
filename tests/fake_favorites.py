@@ -18,6 +18,7 @@ class FakeFavorites(QObject):
     read_failed = Signal(str)
     read_done = Signal()
     copies_marked = Signal(int)
+    copies_failed = Signal(str)
 
     def __init__(self, parent=None, *, on=()):
         super().__init__(parent)

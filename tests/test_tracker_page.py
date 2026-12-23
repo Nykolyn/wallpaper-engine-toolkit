@@ -1626,6 +1626,11 @@ check("the old copies' new hearts are said, on whatever page is open",
       [t.text() for t in toasts()]
       == [f"4{fmt.NBSP}997 copies of your Steam favorites are marked"])
 window.toasts.clear()
+service.copies_failed.emit("the file is in use")
+check("a failure to mark them is one quiet line, not a message",
+      toasts() == [] and window.status_binding._note
+      == "The old copies got no hearts: the file is in use")
+window.status_binding.set_note("")
 service.refuse(str(SUBSCRIBED), "Steam is not running")
 check("with neither page on screen it is still said, once, with the title",
       len(toasts()) == 1 and "“Paper Cranes”" in toasts()[0].text())
