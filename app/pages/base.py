@@ -20,7 +20,7 @@ monitors, the Rotator's next run).
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from .. import theme
@@ -127,6 +127,15 @@ class SideScroll(QScrollArea):
         column.setFixedWidth(width)
         self.verticalScrollBar().rangeChanged.connect(self._fit)
         self._fit()
+
+    def sizeHint(self) -> QSize:                # noqa: N802 - Qt's name
+        """All of the column; QScrollArea asks for at most 24 lines."""
+        return QSize(self.width(), self.widget().layout().totalHeightForWidth(self._width))
+
+    def eventFilter(self, watched, event) -> bool:      # noqa: N802 - Qt's name
+        if event.type() == QEvent.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
 
     def _fit(self, *_args) -> None:
         bar = self.verticalScrollBar()

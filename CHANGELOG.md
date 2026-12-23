@@ -16,9 +16,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in the title sorts by them, and a change Steam refuses goes back and says why.
 - **A rotation brings a share of favorites and of wallpapers with a
   Multiplier.** At least 10 % of each batch is drawn from favorites with quota
-  and 10 % from wallpapers with a Multiplier above 1; `config.json` takes other
-  percentages or plain numbers, and 0 reserves nothing. A shortage is filled
-  by the ordinary draw and said in the run's log.
+  and 10 % from wallpapers with a Multiplier above 1. **Split of the batch**, in
+  Next run and in the question before a run, changes both: drag an edge of the
+  bar, or type a percentage or a number; 0 reserves nothing. A change is kept for
+  the runs that follow. A shortage is filled by the ordinary draw and said there
+  and in the run's log.
+- **Start rotation stays in view** in a short window: what a run does scrolls
+  above it.
 
 ## [4.11.9] - 2026-12-20
 

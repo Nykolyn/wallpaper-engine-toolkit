@@ -30,7 +30,8 @@
     }
   },
   "facts": {
-    "preview": {"returning": 998, "duplicates_expected": 2, "count": 1000, "used": 25217},
+    "preview": {"returning": 998, "duplicates_expected": 2, "count": 1000, "used": 25217,
+                "favorites_problem": "", "pools": {"favorites": 1165, "multiplied": 295, "both": 41}},
     "labels": ["custom"],
     "estimate": 900,
     "duplicates": 3

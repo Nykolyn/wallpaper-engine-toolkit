@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 # on CI) cannot always print; a check must not fail for the way its name is shown.
 sys.stdout.reconfigure(errors="replace")
 
-from PySide6.QtCore import Qt                                             # noqa: E402
+from PySide6.QtCore import QPoint, Qt                                     # noqa: E402
 from PySide6.QtTest import QTest                                          # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget          # noqa: E402
 
@@ -57,12 +57,14 @@ from app.engines.rotator.core import (                                    # noqa
 from app.engines.rotator.meta import RunMeta                              # noqa: E402
 from app.pages import rotator as page_module                              # noqa: E402
 from app.pages.rotator import (                                           # noqa: E402
-    CSV_COLUMNS, DoneView, LibraryModel, RotatorPage, RunTracker, broken_body, broken_dialog,
+    CSV_COLUMNS, DoneView, LibraryModel, NextRunFacts, RotatorPage, RunTracker, broken_body,
+    broken_dialog,
     broken_groups, broken_reason, broken_title, confirmation, done_steps, done_subtitle,
     duplicates_confirmation, estimate_line, history_csv, history_rows, history_summary,
     idle_subtitle, move_caption, nav_state, plan_captions, plan_rows, playlist_caption,
     playlist_stale, protected_line, record_lines, result_sentence, result_title, result_words,
-    return_caption, running_subtitle, selection_line, short_path, start_dialog, tracker_note,
+    return_caption, running_subtitle, selection_line, share_note, short_path, start_dialog,
+    tracker_note, with_shares,
 )
 from app.services import snapshot as snapshot_module                      # noqa: E402
 from app.services.snapshot import LAST_RUN, PlaylistProgress, Reading, RunSummary  # noqa: E402
@@ -96,9 +98,13 @@ def wait_for(condition, ms: int = 20_000) -> bool:
 def preview(**changes) -> dict:
     p = {"in_dest": 1000, "protected": 0, "duplicates_expected": 0, "returning": 1000,
          "reserve_now": 33421, "projected_reserve": 34421, "used": 25217,
-         "available_unique": 8204, "will_reset": False, "count": 1000}
+         "available_unique": 8204, "will_reset": False, "count": 1000,
+         "pools": {"favorites": 1165, "multiplied": 295, "both": 0}, "favorites_problem": ""}
+    pools, shares = {**p["pools"], **changes.pop("pools", {})}, changes.pop("shares", {})
     p.update(changes)
-    return p
+    p["pools"] = {"available": p["projected_reserve" if p["will_reset"] else "available_unique"],
+                  **pools}
+    return with_shares(p, Config(count=p["count"], **shares))
 
 
 # ==== the next run's words ============================================================
@@ -110,8 +116,8 @@ check("the check says how many folders it looks at first",
       captions["check"] == f"34{NB}421 folders looked at before anything moves")
 check("the return: how many go back",
       captions["return"] == f"1{NB}000 folders go back")
-check("the move: how many, drawn from how many with quota",
-      captions["move"] == f"1{NB}000 drawn from 8{NB}204 with quota")
+check("the move: what the batch is made of",
+      captions["move"] == "100 favorites · 100 with a Multiplier · 800 drawn from the rest")
 check("the playlist: Wallpaper Engine restarts once", captions["playlist"]
       == "Wallpaper Engine restarts once")
 dupes = preview(returning=997, duplicates_expected=3)
@@ -122,8 +128,6 @@ check("one folder goes back, in the singular",
 check("an empty myprojects has nothing to return",
       return_caption(preview(returning=0, in_dest=0)) == "myprojects is empty: nothing goes back")
 reset = preview(available_unique=0, will_reset=True)
-check("a new quota cycle draws from all of them",
-      move_caption(reset) == f"1{NB}000 drawn from all 34{NB}421 · new quota cycle")
 check("the playlists the run rebuilds are named",
       playlist_caption(("custom", "custom_1")) == "custom, custom_1 · Wallpaper Engine restarts once")
 check("and when none is made of myprojects, it says there is none to rebuild",
@@ -137,14 +141,12 @@ check("the steps are the engine's, in its order: check, return, move, playlist",
 check("without the rebuild there are three", len(plan_rows(p, batch=1000, refresh=False)) == 3)
 check("while the folders are being counted the captions are empty",
       all(c == "" for _, c in plan_rows(None, batch=5, refresh=True)))
-check("one strategy, as a line (gate G9 A)",
-      selection_line(p) == ("", f"Drawn by remaining quota from 8{NB}204 wallpapers"))
-check("and a warning when a new quota cycle begins",
-      selection_line(reset) == ("warn", "All quotas exhausted — a new cycle restores every multiplier"))
+check("the quota cycle is no news, until a new one begins", selection_line(p) == ""
+      and selection_line(reset) == "All quotas exhausted — a new cycle restores every multiplier")
 partial = preview(available_unique=640)
 check("the last small batch keeps the current quota cycle",
-      move_caption(partial) == "640 drawn from 640 with quota"
-      and selection_line(partial) == ("warn", "Only 640 wallpapers with quota — this batch contains 640")
+      move_caption(partial) == "64 favorites · 64 with a Multiplier · 512 drawn from the rest"
+      and selection_line(partial) == "Only 640 wallpapers with quota — this batch contains 640"
       and confirmation(partial, 39, refresh=False).notes[-1][2].startswith("This batch contains 640"))
 check("[protected] folders are a fact, not an option",
       protected_line(preview(protected=2)) == "2 [protected] folders stay in myprojects"
@@ -154,16 +156,57 @@ check("the estimate is said when there is one, and left out when not",
       estimate_line(900) == "Takes about 15 min. You can keep using the app."
       and estimate_line(None) == "You can keep using the app.")
 
+print("-- the shares, in words --")
+
+
+def of_200(**changes) -> dict:
+    shares = {k: changes.pop(k) for k in list(changes) if k.endswith(("_share", "_unit"))}
+    return preview(count=200, available_unique=38012, shares=shares, **changes)
+
+
+check("what the batch is made of", move_caption(of_200())
+      == "20 favorites · 20 with a Multiplier · 160 drawn from the rest"
+      and share_note(of_200()) == ("", f"The rest: by remaining quota from 38{NB}012 wallpapers"))
+check("one favorite is one", move_caption(of_200(favorite_share=1, favorite_unit="number"))
+      .startswith("1 favorite · 20 with"))
+check("a new cycle is said there too",
+      move_caption(reset).endswith(" drawn from the rest · new quota cycle"))
+none = of_200(favorite_share=0, multiplier_share=0)
+check("nothing reserved: the draw as it always was", share_note(none)
+      == ("", f"Drawn by remaining quota from 38{NB}012 wallpapers")
+      and move_caption(none) == "0 favorites · 0 with a Multiplier · 200 drawn from the rest")
+check("asked for more than the batch", share_note(of_200(favorite_share=70, multiplier_share=50))
+      == ("warn", "The shares ask for 240 of 200. Favorites go first.")
+      and move_caption(of_200(favorite_share=70, multiplier_share=50))
+      == "140 favorites · 60 with a Multiplier · 0 drawn from the rest")
+check("exactly the batch", share_note(of_200(favorite_share=50, multiplier_share=50))
+      == ("", "The shares fill the whole batch."))
+few = {"favorites": 5, "multiplied": 3}
+check("too few of one or of both, and the draw fills the gap",
+      share_note(of_200(pools={"favorites": 5}))
+      == ("warn", "Too few favorites: the draw fills the gap.")
+      and share_note(of_200(pools={"multiplied": 3}))
+      == ("warn", "Too few with a Multiplier: the draw fills the gap.")
+      and share_note(of_200(pools=few)) == ("warn", "Too few for either share: the draw fills the gap."))
+floor = of_200(pools={"favorites": 20, "multiplied": 22, "both": 10})
+check("what depends on which favorites are drawn is a floor, and no warning",
+      move_caption(floor) == "20 favorites · at least 12 with a Multiplier · up to 168 drawn from the rest"
+      and share_note(floor)[0] == "")
+check("favorites that cannot be read", share_note(of_200(pools={"favorites": 0}, favorites_problem="x"))
+      == ("warn", "Favorites cannot be read, so none are reserved."))
+
 print("-- the start confirmation --")
 c = confirmation(p, 39, refresh=True, labels=("custom",), duplicates_folder="X:\\dupes")
 check("it names the run", c.title == "Start run 39?")
 check("and says what goes back and what is drawn",
       c.body == f"The 1{NB}000 folders now in myprojects go back to the reserve first, then "
-                f"1{NB}000 ones are drawn by remaining quota from the 8{NB}204 wallpapers with quota.")
+                f"1{NB}000 are drawn from the 8{NB}204 wallpapers with quota.")
 check("its steps follow the engine, the check being done already",
       [s[0] for s in c.steps] == ["Return the previous batch to the reserve",
                                   f"Move 1{NB}000 new folders in",
                                   "Rebuild the playlist in Wallpaper Engine"]
+      and c.steps[0][1] == f"1{NB}000 folders go back · the reserve then holds 34{NB}421"
+      and c.steps[1][1] == "100 favorites · 100 with a Multiplier · 800 drawn from the rest"
       and c.steps[2][1] == "custom · Wallpaper Engine restarts once")
 check("a normal run has no notes", c.notes == ())
 protected = confirmation(preview(protected=2), 39, refresh=False)
@@ -177,7 +220,7 @@ check("duplicates are said to go to the duplicates folder",
                                                "to X:\\dupes, not back into the reserve."),))
 resets = confirmation(reset, 39, refresh=False)
 check("a reset draws from all, and says why, in warn",
-      "drawn by remaining quota from all 34" in resets.body and "new cycle" in resets.body
+      "drawn from all 34" in resets.body and "new cycle" in resets.body
       and resets.notes[-1][0] == "warn" and "earlier runs stay" in resets.notes[-1][2])
 empty = confirmation(preview(in_dest=0, returning=0), 1, refresh=False)
 check("with nothing to return, it says so",
@@ -1009,6 +1052,181 @@ check("marks that cannot be read are unknown, take no click and are not counted"
       and fav_page.favorites.button.note() == "")
 page_module.open_in_explorer = real_open
 fav_host.close()
+
+# ==== the shares of a batch ====================================================================
+
+print("-- the shares --")
+share_config = Config(source=str(RESERVE), destination=str(MYPROJECTS), duplicates=str(DUPES),
+                      count=200)
+share_page = RotatorPage(share_config, svc, favorites=FakeFavorites())
+share_host = Host()
+share_host.column.setContentsMargins(0, 0, 0, 0)
+share_host.column.addWidget(share_page)
+share_host.move(400, 400)
+share_host.resize(984, 600)             # what the window of 1040 × 720 leaves a page
+share_host.show()
+looked: list = []
+share_page._read_facts = lambda: looked.append(1)
+share_page._facts_timer.timeout.disconnect()
+share_page._facts_timer.timeout.connect(share_page._read_facts)
+share_page.history = History([])
+share_page._render()
+split = share_page.next_run.split
+check("before the folders are counted, the shares are shown as asked, without counts",
+      split.outcome("favorite") == "= 20" and split.caption("favorite") == ""
+      and split.caption("multiplier") == "" and share_page.plan.start.isEnabled())
+
+
+def counted_as(problem: str = "", **changes) -> None:
+    share_page._take_facts(NextRunFacts(None, preview(
+        count=share_config.count, available_unique=38012, pools={"favorites": 4765, **changes},
+        favorites_problem=problem), ("custom",), 900, 3))
+
+
+def saved_shares() -> tuple:
+    c = Config.load()
+    return c.favorite_share, c.favorite_unit, c.multiplier_share, c.multiplier_unit
+
+
+def move_words(of=share_page) -> str:
+    return of.texts()["plan"][2][1]
+
+
+def start_in_view() -> bool:
+    start = share_page.plan.start
+    app.processEvents()
+    top = start.mapTo(share_host, start.rect().topLeft()).y()
+    steps = share_page.plan.steps.parentWidget().parentWidget()      # what they scroll in
+    return (start.isVisible() and top + start.height() <= share_host.height()
+            and top >= steps.mapTo(share_host, steps.rect().bottomLeft()).y())
+
+
+wait_for(lambda: False, 50)
+counted_as()
+check("counted, they have their counts", split.caption("favorite") == f"4{NB}765 with quota"
+      and move_words() == "20 favorites · 20 with a Multiplier · 160 drawn from the rest"
+      and share_page.texts()["next"]["selection"].startswith("The rest: "))
+check("Start rotation is in view at 1040 × 720, under the whole of Next run", start_in_view()
+      and not share_page.side_scroll.scrolls())
+looked.clear()
+rows_before = [row for row, *_ in share_page.plan.steps._rows]
+share_page._set_share("favorite", 70, "percent")
+share_page._set_share("multiplier", 50, "percent")
+wait_for(lambda: False, page_module.FACTS_DELAY_MS + 100)
+check("a share is saved and shown at once, and nothing is listed again for it",
+      saved_shares() == (70, "percent", 50, "percent") and looked == []
+      and move_words() == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
+      and share_page.texts()["next"]["selection"]
+      == "The shares ask for 240 of 200. Favorites go first.")
+check("without building the steps again", rows_before == [r for r, *_ in share_page.plan.steps._rows])
+check("Start is in view with that warning", start_in_view())
+saves: list = []
+real_save = Config.save
+Config.save = lambda self: saves.append(1) or real_save(self)
+split_bar = split.bar
+QTest.mousePress(split_bar, Qt.LeftButton, pos=split_bar.rect().center())
+for x in range(150, 60, -10):
+    QTest.mouseMove(split_bar, split_bar.rect().topLeft() + QPoint(x, 5))
+dragged = move_words()
+QTest.mouseRelease(split_bar, Qt.LeftButton, pos=QPoint(60, 5))
+check("a drag is followed by the words and saved once, at its end",
+      len(saves) == 1 and dragged.split()[0] != "140"
+      and saved_shares()[0] == share_config.favorite_share < 25)
+share_page._set_share("favorite", 0, "percent")
+share_page._set_share("multiplier", 0, "percent")
+check("0 and 0: the ordinary draw, Start in view", start_in_view()
+      and move_words() == "0 favorites · 0 with a Multiplier · 200 drawn from the rest")
+again = RotatorPage(Config.load(), svc, favorites=FakeFavorites())
+check("a new page reads the saved shares, a 0 too",
+      again.next_run.split.field("favorite").text() == "0"
+      and again.next_run.split.field("multiplier").text() == "0")
+again.deleteLater()
+share_page._set_share("favorite", 10, "percent")
+share_page._set_share("multiplier", 10, "percent")
+share_page.next_run.batch.setValue(50)
+check("the batch from 200 to 50 gives 5, 5 and 40 at once, and the folders are counted again",
+      move_words() == "5 favorites · 5 with a Multiplier · 40 drawn from the rest"
+      and wait_for(lambda: looked == [1], 2000))
+share_page.next_run.batch.setValue(1)
+check("a batch of 1", move_words() == "1 favorite · 0 with a Multiplier · 0 drawn from the rest"
+      and start_in_view())
+share_page.next_run.batch.setValue(200)
+
+
+def refuse_to_save(self):
+    raise OSError("the disk is full")
+
+
+Config.save = refuse_to_save
+share_page.messages.clear()
+share_page._set_share("favorite", 11, "percent")
+check("a share that cannot be saved says so", share_page.messages[-1][0] == "danger"
+      and "could not be saved" in share_page.messages[-1][1])
+Config.save = real_save
+share_page._set_share("favorite", 10, "percent")
+
+counted_as(problem="favorites.sqlite: file is not a database", favorites=0)
+check("favorites that cannot be read are a warning, and Start stays on",
+      split.caption("favorite") == "cannot be read"
+      and share_page.texts()["next"]["selection"].startswith("Favorites cannot be read")
+      and share_page.next_run.selection.property("tone") == "warn"
+      and share_page.plan.start.isEnabled() and start_in_view())
+share_page.history.notice = "history.json was missing: 38 runs put back from the newest snapshot."
+share_page._take_facts(NextRunFacts(None, preview(
+    count=200, available_unique=0, will_reset=True, protected=2, favorites_problem="x"),
+    ("custom",), 900, 3))
+check("with everything there is to say, Start is still in view", start_in_view()
+      and share_page.next_run.reset.isVisible() and share_page.next_run.notice.isVisible())
+share_page.history.notice = ""
+counted_as()
+
+seen_in_question: dict = {}
+
+
+def change_there(dialog) -> bool:
+    """Someone changes the shares in the question, and starts."""
+    seen_in_question["before"] = (dialog.split.outcome("favorite"), dialog.share_note.text())
+    QTest.keyClicks(dialog.split.field("favorite"), "")
+    dialog.split.field("favorite").setValue(70)
+    dialog.split.unit("multiplier").set_current_index(1)
+    dialog.split.field("multiplier").setValue(100)
+    seen_in_question.update(
+        after=(dialog.split.outcome("favorite"), dialog.split.outcome("multiplier")),
+        step=dialog.step_caption(1).text(), note=dialog.share_note.text(),
+        panel=split.outcome("favorite"), saved=saved_shares())
+    return True
+
+
+started_with: list = []
+share_page._answer = change_there
+share_page._rotate = lambda p, number: started_with.append(
+    (share_page.config.favorite_share, share_page.config.multiplier_share))
+share_page._set_state("running")
+share_page._confirm_with(share_page.facts)
+check("the question shows the shares", seen_in_question["before"]
+      == ("= 20", "A change here is kept for the runs that follow."))
+check("changed there, its step and note follow at once, the panel too, and it is saved",
+      seen_in_question["after"] == ("= 140", "= 60")
+      and seen_in_question["step"] == "140 favorites · 60 with a Multiplier · 0 drawn from the rest"
+      and seen_in_question["note"] == "The shares ask for 240 of 200. Favorites go first."
+      and seen_in_question["panel"] == "= 140"
+      and seen_in_question["saved"] == (70, "percent", 100, "number"))
+check("and the run starts with them", started_with == [(70, 100)])
+del share_page._rotate, share_page._answer
+share_page._set_state("idle")
+check("back in the panel they are what they were made there", split.field("favorite").text() == "70"
+      and split.unit("multiplier").current_index() == 1)
+question = start_dialog(confirmation(preview(protected=2, duplicates_expected=2), 39, refresh=True),
+                        None)
+page_module.show_shares(question, preview(protected=2, duplicates_expected=2), Config())
+question.show()
+height = question.panel.height()
+page_module.show_shares(question, preview(shares={"favorite_share": 70, "multiplier_share": 50}),
+                        Config(favorite_share=70, multiplier_share=50))
+app.processEvents()
+check("a warning in the question moves nothing in it", question.panel.height() == height)
+question.close()
+share_host.close()
 
 # ==== the fixtures =============================================================================
 

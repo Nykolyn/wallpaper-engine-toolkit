@@ -282,6 +282,10 @@ def test_preview_counts_what_returns():
     preview = core.Rotator(cfg, history, marks).preview()
     assert preview["favorites_problem"] == ""
     assert preview["split"] == core.Split(8, 1, 1, 6, 4, 2, 1, 1)
+    # other shares, from the same counts, without looking at the folders again
+    cfg.favorite_share = 0
+    assert core.split_batch(cfg, **preview["pools"]) == \
+        core.Rotator(cfg, history, marks).preview()["split"]
 
 
 def test_unreadable_favorites_still_runs():

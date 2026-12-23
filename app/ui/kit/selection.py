@@ -208,13 +208,15 @@ class SegmentedControl(Interactive, Caster, QWidget):
 
     changed = Signal(int)
 
-    def __init__(self, labels, parent: QWidget | None = None, *, current: int = 0):
+    def __init__(self, labels, parent: QWidget | None = None, *, current: int = 0,
+                 pad: int = theme.SEGMENT_PAD):
         labels = [str(text) for text in labels]
         if not 2 <= len(labels) <= 4:
             raise ValueError(f"a SegmentedControl has two to four segments, not {len(labels)}: "
                              "for one on/off setting use a Toggle, for more a Dropdown")
         QWidget.__init__(self, parent)
         self._labels = labels
+        self._pad = pad
         self._current = max(0, min(current, len(labels) - 1))
         self._hover = -1
         self._down = -1
@@ -247,14 +249,14 @@ class SegmentedControl(Interactive, Caster, QWidget):
         fm = QFontMetricsF(theme.font("type.label"))
         rects, x = [], 1.0
         for i, text in enumerate(self._labels):
-            width = fm.horizontalAdvance(text) + 2 * theme.SEGMENT_PAD
+            width = fm.horizontalAdvance(text) + 2 * self._pad
             rects.append(QRectF(x, 1, width, self.height() - 2))
             x += width + 1              # the divider
         return rects
 
     def sizeHint(self) -> QSize:                # noqa: N802 - Qt's name
         fm = QFontMetricsF(theme.font("type.label"))
-        width = sum(fm.horizontalAdvance(t) + 2 * theme.SEGMENT_PAD for t in self._labels)
+        width = sum(fm.horizontalAdvance(t) + 2 * self._pad for t in self._labels)
         return QSize(round(width) + len(self._labels) + 1, theme.SEGMENT_HEIGHT)
 
     def minimumSizeHint(self) -> QSize:         # noqa: N802 - Qt's name

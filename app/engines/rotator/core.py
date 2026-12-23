@@ -419,6 +419,11 @@ class Split:
     favorites_ready: int
     multiplied_ready: int
 
+    @property
+    def multiplied_most(self) -> int:
+        """What `multiplied` can come to at most, whichever favorites are drawn."""
+        return min(self.multiplied_asked, self.batch - self.favorites, self.multiplied_ready)
+
 
 def split_batch(config: Config, *, available: int, favorites: int, multiplied: int,
                 both: int) -> Split:
@@ -455,11 +460,10 @@ def _pools(keys, quotas: QuotaUsage, favorites: Favorites, reset: bool):
     return weights, marked, multiplied
 
 
-def _split_pools(config: Config, weights: dict, marked: list, multiplied: list,
-                 favorites: Favorites) -> Split:
-    return split_batch(config, available=len(weights), favorites=len(marked),
-                       multiplied=len(multiplied),
-                       both=sum(key in favorites.local for key in multiplied))
+def _count_pools(weights: dict, marked: list, multiplied: list, favorites: Favorites) -> dict:
+    """What `split_batch` needs to know of the pools."""
+    return {"available": len(weights), "favorites": len(marked), "multiplied": len(multiplied),
+            "both": sum(key in favorites.local for key in multiplied)}
 
 
 def _draw(weights: dict[str, int], marked: list[str], multiplied: list[str],
@@ -625,8 +629,7 @@ class Rotator:
         after_return = {identity(n) for n in in_reserve + returning} - protected_names
         available_unique = sum(quotas.at(key)[1] > 0 for key in after_return)
         will_reset = bool(after_return) and available_unique == 0
-        split = _split_pools(self.config,
-                             *_pools(after_return, quotas, marks, will_reset), marks)
+        pools = _count_pools(*_pools(after_return, quotas, marks, will_reset), marks)
         return {
             "in_dest": len(in_dest),
             "protected": len(protected),
@@ -638,7 +641,8 @@ class Rotator:
             "available_unique": max(available_unique, 0),
             "will_reset": will_reset,
             "count": self.config.count,
-            "split": split,
+            "pools": pools,         # with these, `split_batch` answers for other shares too
+            "split": split_batch(self.config, **pools),
             "favorites_problem": marks.problem,
         }
 
@@ -807,7 +811,7 @@ class Rotator:
             progress(ProgressEvent("select",
                 f"Favorites could not be read, so none are reserved: {marks.problem}",
                 level="WARN"))
-        split = _split_pools(self.config, weights, marked, multiplied, marks)
+        split = split_batch(self.config, **_count_pools(weights, marked, multiplied, marks))
         pick, split = _draw(weights, marked, multiplied, split)
         for message in _share_lines(split):     # a shortage is news, not a problem
             progress(ProgressEvent("select", message))

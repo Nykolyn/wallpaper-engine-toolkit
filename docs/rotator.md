@@ -38,7 +38,8 @@ a duplicate, and what should never move at all.
      across. Default 1000; the end of a cycle can produce smaller batches.
 2. On the Rotator page, **Next run** shows the reserve and `myprojects`, each
    with a ✓ once it has been found, the **batch** (the same setting as Folders
-   per run, changeable here too), how the batch is drawn, and **Rebuild the
+   per run, changeable here too), the [split of the batch](#shares-of-a-batch),
+   how the rest is drawn, and **Rebuild the
    playlist in Wallpaper Engine** — on by default; see
    [below](#wallpaper-engines-playlist).
 3. **Start rotation.** The folders are checked first, and anything broken is
@@ -62,11 +63,12 @@ itself, and the [Tracker](tracker.md) tells you when it is done.
 
 The left column is the run; the right, one table with three views.
 
-**Before a run** the left column is **Next run** — the folders, the batch, the
-draw and the playlist switch — and **What a run does**: the run's steps, each
-with what it will do this time, counted from the folders as they are now
-(*1 000 folders go back · 3 duplicates set aside*, *1 000 drawn from 8 204 with
-quota remaining*). The draw is weighted by each wallpaper's remaining
+**Before a run** the left column is **Next run** — the folders, the batch, its
+split, the draw and the playlist switch — and **What a run does**: the run's
+steps, each with what it will do this time, counted from the folders as they are
+now (*1 000 folders go back · 3 duplicates set aside*, *20 favorites · 20 with a
+Multiplier · 160 drawn from the rest*). In a short window the steps scroll, and
+Start rotation stays in view. The draw is weighted by each wallpaper's remaining
 appearances. A tail of 640 eligible wallpapers produces a batch of 640;
 only exhausted quotas cause the next run to begin a new reserve cycle.
 `[protected]` folders are a fact under
@@ -468,6 +470,22 @@ Multiplier** above 1, by default 10 % each. A share is a percentage of the batch
 rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
 0 reserves nothing.
 
+**Split of the batch**, under Batch in Next run and again in **Start run N?**, sets
+both. Drag an edge of the bar, type a number, or move an edge with the arrow keys
+(1), Page Up and Page Down (10), Home and End; **% | number** changes the unit and
+keeps what it comes to, or the next whole percent above. More than the limit is
+taken as the limit, and a field left empty as 0. A change is saved as it is made,
+a drag when you let go, and holds for the runs that follow; one made in the
+question counts for the run it starts. Nothing is listed again for it: the numbers
+come from the last count of the folders.
+
+Beside each share is what it comes to (*= 20*) and how many wallpapers with quota
+there are for it. *room for 60 only* and *only 12 left* say why it gets less, and
+the line under the split what happens then. *≥ 12* is a floor: how many with a
+Multiplier are left depends on which favorites are drawn. The bar's edges stand
+where the shares were asked for, and its coloured parts end where the wallpapers
+do. Before the folders are counted it shows the shares as asked.
+
 1. Favorites with quota are drawn first, weighted by Remaining.
 2. Then wallpapers with a Multiplier above 1 and quota, from those not yet drawn.
    One that is both counts as a favorite.
@@ -479,10 +497,10 @@ rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
 follows the quotas like any draw: a favorite with nothing Remaining is not
 drawn, and on a new cycle everyone is back. When there are too few to fill a
 share the ordinary draw fills the gap; when the two ask for more than the batch,
-favorites are filled first. The run's log says the split (*20 favorites · 20 with
-a Multiplier · 160 drawn from the rest*) and any shortage.
+favorites are filled first. The page, the question and the run's log say the split
+(*20 favorites · 20 with a Multiplier · 160 drawn from the rest*) and any shortage.
 
 Favorites here are the local [marks](#favorites) in `data/favorites.sqlite`; a rotation never
 asks Steam. If that file cannot be read the run goes ahead with no favorites
-reserved, and the log warns. A [retry](#how-a-run-goes) only moves the folders
+reserved, and the page, the question and the log warn. A [retry](#how-a-run-goes) only moves the folders
 that failed; no share applies to it.

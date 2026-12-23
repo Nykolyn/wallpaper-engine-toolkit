@@ -253,12 +253,15 @@ what came of it. Its fixtures are
 with, and its sidebar item and "Next in the loop" to match.
 
 **Rotator** (`app/pages/rotator.py`) is the next run, a run under way, or how
-one ended, on the left (`SideScroll`, 330 px), and a `Table` with three views
+one ended, on the left (`SideScroll`, 330 px; the plan with its Start button
+stands under it, so that Start is always in view), and a `Table` with three views
 on the right — Reserve, Current, History — which gives way to the run's
 `LogPanel` while it runs. `state` is `idle`, `running` or `done`. Its words are
 plain functions, which `tests/test_rotator_page.py` calls directly:
 `plan_rows` / `plan_captions` (the next run's steps from `Rotator.preview()`),
-`selection_line`, `protected_line`, `estimate_line`, `confirmation` (→ the
+`with_shares` (that preview split by the shares as the config has them now, from
+its `pools`), `move_caption`, `share_note`, `selection_line`, `protected_line`,
+`estimate_line`, `confirmation` (→ the
 start question: title, body, steps in the engine's order, notes),
 `broken_groups` / `broken_reason` / `broken_title` / `broken_body` (the
 checklist), `history_rows` (→ `HistoryRow`s; a run without a side-file entry
@@ -294,7 +297,9 @@ aside and failed (per step), the folder last moved and the playlist's fate;
   ("Start run N?") → `RotationWorker(check_finished=, started=)`. Also
   `retry_failures` (`RetryWorker`), `rebuild_playlist`
   (`PlaylistRebuildWorker`), and `DuplicatesDialog` (`DuplicatesListWorker`,
-  then `DuplicateActionWorker`). Each is a `begin("rotator", …, activity=…)`:
+  then `DuplicateActionWorker`). A share of the batch changed in Next run or in
+  "Start run N?" goes through `_set_share`, which saves it (a drag, once let go)
+  and `_show_shares` in both. Each is a `begin("rotator", …, activity=…)`:
   check, cleanup, run, retry, rebuild, duplicates_delete, duplicates_return.
   Workers are kept in a module set until they finish (`_park`), so a page going
   never takes a running thread with it. What used to be a message box is
@@ -656,6 +661,7 @@ release job to download them. Published release assets are retained separately.
 | `test_autostart.py` | the command line, the task XML, and the rename migration |
 | `test_theme.py` | every token parses, text stays legible on glass, fonts, shadows, the stylesheet fills in and ticks its check boxes |
 | `test_icons.py` | every icon draws, in the colour and at the size asked; unknown names raise |
+| `test_batch_split.py` | the split of a batch: its words, shortages and floors; typing, the unit, dragging and the keys; what a screen reader hears; Enter never reaching a dialog's default button; the glide, sampled over real time |
 | `test_kit_controls.py` | every kit control in every state; the fourteen chips, the Pagination rule, the Toggle with motion off, Dropdown rows that cannot be chosen, a DangerButton that never takes Enter, the ring for the keyboard only |
 | `test_kit_feedback.py` | the log's 5 000-line ring, newest first, and its Problems filter; the console following the newest line until you scroll down; the panel closing over `motion.slow`, the newest line in its header; toasts stacking, going after 6 s and danger staying; the status line's five states and a count that never elides; a destructive dialog defaulting to Cancel, its group boxes, summary and Danger text following the ticks, Esc cancelling; a form's Save waiting for valid fields |
 | `test_keyboard.py` | every page in every made-up state: Tab down the sidebar, the header, the page in reading order and the status line, never stuck in a table; Ctrl+number and Ctrl+F; focus rings for the keyboard only; a name on every IconButton, chip, nav item and list; no text under 10 px or dimmer than `text.lo`; spinners at rest with motion off; nothing on the wallpaper disk from the GUI thread (`gui_guard.py`, on from the first import) |
@@ -866,7 +872,7 @@ Three durations and one curve carry the whole app:
 |---|---|---|
 | `FAST` | 90 | hover tint, icon colour |
 | `BASE` | 140 | button fill, toggle knob, the cross-fade between pages |
-| `SLOW` | 220 | progress width, a panel expanding |
+| `SLOW` | 220 | progress width, a panel expanding, the split of a batch gliding |
 | `FLASH` | 880 | a count that changed by itself, fading back (four `SLOW` beats) |
 | `TOAST_IN` / `TOAST_OUT` | 180 / 120 | a toast rising in, and fading out (`anim.toastIn`) |
 | `MARK_ADD` / `MARK_REMOVE` / `MARK_REFUSED` | 340 / 160 / 320 | a favorite's light spreading from its heart, letting go, and the heart shaking when Steam refused |
@@ -898,6 +904,12 @@ spinners.
   the row's tile with the new look's tile laid into it, behind a soft front,
   and a heart drawn beforehand. It ends with its row: scrolled away, a model reset, a hidden view.
 
+- **The split of a batch glides** (`BatchSplit`): a share typed, stepped by a key,
+  or changed by the unit, the batch or the other panel eases the bar's edges to
+  their place from where they are drawn, on one `QVariantAnimation` that repaints
+  the bar alone. An edge being dragged follows the pointer at once, and so do the
+  first split and a hidden bar's.
+
 What does not move: the frame, table rows and gallery cards (no enter
 animations), dialogs, and numbers (they step, they do not roll).
 
@@ -915,7 +927,8 @@ named as in the design, and each has all of the design's states.
 |---|---|
 | `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default), `FavoritesButton` (a toggle over a table: favorites only, `set_note` their number). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
 | `inputs.py` | `TextInput` (`search=True`, `set_error(message)`), `SpinBox` (mono, `1 000` with a no-break space), `Dropdown` (`add_item(text, data, count=)`, `add_section`, `add_separator`, `prefix="SORT"`) and its list, `DropdownPopup` |
-| `selection.py` | `Checkbox`, `Toggle` (`knob_position`), `SegmentedControl` (two to four segments, `changed`), `Pagination` (`page_changed`), `page_numbers(pages, current)` |
+| `selection.py` | `Checkbox`, `Toggle` (`knob_position`), `SegmentedControl` (two to four segments, `changed`; `pad=` for a tighter one), `Pagination` (`page_changed`), `page_numbers(pages, current)` |
+| `split.py` | `BatchSplit`: a rotation's batch as a bar with two edges, and a row for each share (a field, `% \| number`, what it comes to). `set_split(split, config, counted=, problem=)` shows it; `share_changed(which, value, unit)` says what the user asked for, at each step of a drag (`dragging()`) and once more when it ends. Each edge is a slider to the keyboard and a screen reader |
 | `chips.py` | `Chip(variant, text=None)` in exactly fourteen variants; `chip_pixmap` and `chip_size` for delegates |
 | `panels.py` | `GlassPanel` (`tone=`, `padding=`), `Overline`, `Rule` (a hairline between two parts of a panel), `IconDisc` (a glyph in a tinted circle before a panel's title: a clean run's tick), `CardTitle`, `Callout` (`tone=`, `title=`, `add_action`), `MetricStrip`, `EmptyState` (`width=`, `add_content` for a console excerpt or numbers between the words and the actions), `StepList`, `ActivityLine`, `Spinner` |
 | `base.py` | the state model and the surfaces, below; `label(text, type, tone)`, `Glyph`, `Elided` (one line cut with an ellipsis, whole in its tool tip) and `LiveDot` (the pulse of a running job); `tab_stops(root)` and `chain_tabs(widgets)` for the Tab order (see [Keyboard](#keyboard-and-accessibility)) |
@@ -930,7 +943,7 @@ named as in the design, and each has all of the design's states.
 | `log.py` | `LogPanel` (a job's log as a card, newest line first: `append(time, kind, message)`, All / Problems, copy, live dot, "writing to rotator.log" — or a file only read back, `set_file(name, writing=False)` — closes to its header, which then shows the newest line and a problem count; `fill=True` takes its layout's height and keeps the console open while collapsed, the Overview's glance), `LogModel` (the last 5 000 lines in a ring, its rows newest first; `lines()` oldest first), `ProblemsFilter`, `LogView`, `ConsoleExcerpt` (a few lines quoted in a console well) |
 | `toast.py` | `Toast` (ok, info, warn, danger: a neutral card with its hue down the left edge; an action link; close) and `ToastHost` (stacks a page's toasts bottom-right, at most four) |
 | `statusline.py` | `StatusLine`: `set_running(text, done, total, count_text, on_show)`, `set_idle(text)`, `set_ok(text)`, `set_warn(text, action, callback)`, `set_error(...)`; `link()` |
-| `dialogs.py` | `ConfirmDialog` (neutral or destructive; numbered `steps` in a well; a checklist of `CheckGroup`s of `CheckRow`s, each group a tinted band with an optional `note`; `lines` of a plan, the first 14 and "… and N more"; a `note` Callout; `safe_default` for Cancel first; a summary; returns a `ConfirmResult`), `FormDialog` (labelled rows, Save once valid; `add_widget`, `add_action`), and their chrome, `OverlayDialog` |
+| `dialogs.py` | `ConfirmDialog` (neutral or destructive; numbered `steps` in a well; a checklist of `CheckGroup`s of `CheckRow`s, each group a tinted band with an optional `note`; `lines` of a plan, the first 14 and "… and N more"; `step_caption(i)`, words that change while it is open; a `note` Callout; `safe_default` for Cancel first; a summary; returns a `ConfirmResult`), `FormDialog` (labelled rows, Save once valid; `add_widget`, `add_action`), and their chrome, `OverlayDialog` |
 | `shell.py` | the frame: `TitleBar` (the mark, the name, `CaptionButton`s), `Sidebar` (`add_section`, `add_item`, `set_current`, `set_state`, `set_rail`, `page_requested`), `NavSection`, `NavItem`, `NavState`, `NextInLoop`, `PageHeader` (`set_title`, `set_subtitle`, `set_actions`), `BrandMark` — see [The frame and its pages](#the-frame-and-its-pages) |
 
 **States.** Every interactive control follows the design's five: default,

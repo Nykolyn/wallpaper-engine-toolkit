@@ -841,6 +841,26 @@ def inputs_section() -> Section:
     return section
 
 
+def batch_split(favorites_share: int, multiplier_share: int, **counts) -> QWidget:
+    from app.engines.rotator.config import Config
+    from app.engines.rotator.core import split_batch
+    from app.ui.kit import BatchSplit
+
+    config = Config(count=200, favorite_share=favorites_share, multiplier_share=multiplier_share)
+    pools = {"available": 38012, "favorites": 4765, "multiplied": 295, "both": 0, **counts}
+    widget = BatchSplit()
+    widget.setFixedSize(302, widget.sizeHint().height())
+
+    def show(which: str = "favorite", value: int = favorites_share, unit: str = "percent") -> None:
+        setattr(config, f"{which}_share", value)
+        setattr(config, f"{which}_unit", unit)
+        widget.set_split(split_batch(config, **pools), config)
+
+    widget.share_changed.connect(show)
+    show()
+    return widget
+
+
 def selection_section() -> Section:
     from app.ui.kit import Checkbox, Pagination, SegmentedControl, Toggle
 
@@ -883,6 +903,12 @@ def selection_section() -> Section:
         "Selected segment is surface.raised + text.hi; the rest sit on transparent with "
         "text.mid. Never more than three segments and never a lone one — for a binary "
         "setting use Toggle.", "type.bodySm", "text.mid", wrap=True))
+
+    section.body.addSpacing(12)
+    splits = StateTable(section, ("10 % AND 10 %", "TOO MUCH ASKED FOR", "TOO FEW"))
+    splits.add("BatchSplit", "drag an edge, type, or change the unit",
+               batch_split(10, 10), batch_split(70, 50),
+               batch_split(10, 10, favorites=6, multiplied=0))
 
     section.body.addSpacing(12)
     pages = StateTable(section, ("DEFAULT", "HOVER", "IN THE MIDDLE", "AT LAST PAGE"))

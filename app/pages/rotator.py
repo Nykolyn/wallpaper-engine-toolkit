@@ -55,11 +55,11 @@ from datetime import date, datetime, time as day_time, timedelta
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QSizePolicy, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QFileDialog, QHBoxLayout, QScrollArea, QSizePolicy, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from .. import external, theme
@@ -70,7 +70,7 @@ from ..engines.rotator.config import Config, History, RunRecord, Usage
 from ..engines.rotator.core import (
     MEDIA_SUFFIXES, PROTECTED_PREFIX, REASON_EMPTY, REASON_SHADERS, STEP_KEYS, BrokenFolder, DuplicateFolder,
     ProgressEvent, Rotator, Step, folder_is_set, folder_problem, is_protected, list_subfolders,
-    run_steps, step,
+    run_steps, split_batch, step,
 )
 from ..engines.rotator.meta import RunMeta
 from ..engines.rotator.worker import (
@@ -82,14 +82,14 @@ from ..services.logstore import KEEP_DAYS, LogTail
 from ..services.snapshot import LAST_RUN, PLAYLIST, moved_on
 from ..engines.wallpaper_delete import delete_wallpaper
 from ..ui.kit import (
-    AccentButton, ActivityLine, ButtonsCell, Callout, CardTitle, Cell, CellButton, CheckGroup,
+    AccentButton, ActivityLine, BatchSplit, ButtonsCell, Callout, CardTitle, Cell, CellButton, CheckGroup,
     CheckRow, ChipCell, Column,
     ConfirmDialog, DangerButton, GhostButton, GlassPanel, Glyph, IconButton, IconDisc, LinkButton,
     LiveDot, LogPanel, MetricStrip, NavState, Overline, OverlayDialog, PathField, ProgressBar,
     ProgressRing, SecondaryButton, SegmentedControl, SpinBox, StepList, Table, TableBar,
     TableFooter, TableModel, TableSummary, TagsCell, TextInput, Toggle, chip_size, format as fmt, label,
 )
-from ..ui.kit.base import Elided, set_tone
+from ..ui.kit.base import Elided, install as install_surface, set_tone
 from .base import Page, SideScroll
 from .favorites_ui import FavoriteMarks, FavoritesModel, FixtureFavorites
 from .folder_actions import (
@@ -116,6 +116,7 @@ CHECK_TIP = ("Look for folders without a project.json — Wallpaper Engine canno
              "those, and rotating one in loses a slot in the playlist. Every run does this "
              "first.")
 HISTORY_NOTE = "one row per run · newest first"
+SHARES_KEPT = "A change here is kept for the runs that follow."
 
 
 def _s(n: int) -> str:
@@ -177,12 +178,21 @@ def return_caption(p: dict) -> str:
     return " · ".join(parts)
 
 
+def with_shares(p: dict, config: Config) -> dict:
+    """`p` (`Rotator.preview()`) split by the shares and the batch as `config` has
+    them now, from the counts it took: no folder is looked at."""
+    return {**p, "split": split_batch(config, **p["pools"])}
+
+
 def move_caption(p: dict) -> str:
-    n = drawn(p)
-    if p["will_reset"]:
-        return (f"{fmt.count(n)} drawn from all {fmt.count(p['projected_reserve'])} · "
-                "new quota cycle")
-    return f"{fmt.count(n)} drawn from {fmt.count(p['available_unique'])} with quota"
+    """What the batch is made of. How many with a Multiplier are left once the
+    favorites are drawn can be uncertain: then it is said as a floor."""
+    s = p["split"]
+    sure = s.multiplied == s.multiplied_most
+    words = (f"{fmt.counted(s.favorites, 'favorite')} · {'' if sure else 'at least '}"
+             f"{fmt.count(s.multiplied)} with a Multiplier · {'' if sure else 'up to '}"
+             f"{fmt.count(s.rest)} drawn from the rest")
+    return words + (" · new quota cycle" if p["will_reset"] else "")
 
 
 def playlist_caption(labels) -> str:
@@ -209,15 +219,36 @@ def plan_rows(p: dict | None, *, batch: int, refresh: bool, labels=None) -> list
     return [(step_title(s.key, batch), captions[s.key]) for s in plan_steps(refresh)]
 
 
-def selection_line(p: dict) -> tuple[str, str]:
-    """How the next run draws (one strategy, gate G9 A): ("", words), or
-    ("warn", words) when the quota cycle ends or the last batch is smaller."""
+def selection_line(p: dict) -> str:
+    """The warning when the quota cycle ends or the last batch is smaller, or ""."""
     if p["will_reset"]:
-        return ("warn", "All quotas exhausted — a new cycle restores every multiplier")
+        return "All quotas exhausted — a new cycle restores every multiplier"
     if 0 < p["available_unique"] < p["count"]:
-        return ("warn", f"Only {fmt.count(p['available_unique'])} wallpapers with quota — "
-                        f"this batch contains {fmt.count(drawn(p))}")
-    return ("", f"Drawn by remaining quota from {fmt.count(p['available_unique'])} wallpapers")
+        return (f"Only {fmt.count(p['available_unique'])} wallpapers with quota — "
+                f"this batch contains {fmt.count(drawn(p))}")
+    return ""
+
+
+def share_note(p: dict) -> tuple[str, str]:
+    """How the next run draws, in one line under the split: ("", words), or
+    ("warn", words) when a share gets less than it asks for."""
+    s = p["split"]
+    room = s.batch - s.favorites
+    few = [name for name, short in (
+        ("favorites", s.favorites < s.favorites_asked),
+        ("with a Multiplier", s.multiplied_ready < min(s.multiplied_asked, room))) if short]
+    if p["favorites_problem"]:
+        return ("warn", "Favorites cannot be read, so none are reserved.")
+    if few:
+        which = "for either share" if len(few) == 2 else few[0]
+        return ("warn", f"Too few {which}: the draw fills the gap.")
+    if s.multiplied_asked > room:
+        return ("warn", f"The shares ask for {fmt.count(s.favorites_asked + s.multiplied_asked)} "
+                        f"of {fmt.count(s.batch)}. Favorites go first.")
+    if s.batch and not s.rest:
+        return ("", "The shares fill the whole batch.")
+    lead = "Drawn" if s.rest == s.batch else "The rest:"
+    return ("", f"{lead} by remaining quota from {fmt.count(p['available_unique'])} wallpapers")
 
 
 def protected_line(p: dict) -> str:
@@ -281,18 +312,17 @@ def confirmation(p: dict, number: int, *, refresh: bool, labels=None,
     options — the [protected] folders, the duplicates, a new quota cycle."""
     batch, home, available = p["count"], p["in_dest"], p["available_unique"]
     n = drawn(p)
+    returned = f"{return_caption(p)} · the reserve then holds {fmt.count(p['projected_reserve'])}"
     source = (f"all {fmt.count(p['projected_reserve'])} wallpapers in the new cycle"
               if p["will_reset"] else f"the {fmt.count(available)} wallpapers with quota")
     if home:
         body = (f"The {fmt.counted(home, 'folder')} now in myprojects "
                 f"{_es(home, 'goes', 'go')} back to the reserve first, then {fmt.count(n)} "
-                f"one{_s(n)} {_es(n, 'is', 'are')} drawn by remaining quota from {source}.")
+                f"{_es(n, 'is', 'are')} drawn from {source}.")
     else:
         body = (f"myprojects holds nothing to return, so {fmt.counted(n, 'folder')} "
-                f"{_es(n, 'is', 'are')} drawn by remaining quota from {source}.")
-    move = move_caption(p)
-    move += f" · the reserve holds {fmt.count(p['projected_reserve'])} after the return"
-    steps = [(step_title("return"), return_caption(p)), (step_title("move", batch), move)]
+                f"{_es(n, 'is', 'are')} drawn from {source}.")
+    steps = [(step_title("return"), returned), (step_title("move", batch), move_caption(p))]
     if refresh:
         steps.append((step_title("playlist"), playlist_caption(labels)))
     notes = []
@@ -1271,11 +1301,31 @@ def _note_line(tone: str, icon: str, words: str) -> QWidget:
 
 
 def start_dialog(c: Confirmation, parent: QWidget | None, *, embedded: bool = False) -> ConfirmDialog:
+    """"Start run N?". Its `split` can still be changed; `show_shares` fills it in."""
     dialog = ConfirmDialog(c.title, c.body, parent, icon="rotator", tone="accent", steps=c.steps,
                            confirm_text=c.confirm, embedded=embedded)
+    dialog.split = BatchSplit()
+    dialog.share_note = label(SHARES_KEPT, "type.bodySm", "mid")
+    dialog.share_note.setWordWrap(True)
+    dialog.body_column.insertWidget(1, dialog.split)
+    dialog.body_column.insertWidget(2, dialog.share_note)
+    # What the batch is made of takes one line or two: room for both, so that
+    # nothing jumps under a hand that drags an edge.
+    move = dialog.step_caption(1)
+    move.setMinimumHeight(2 * move.fontMetrics().lineSpacing())
+    move.setAlignment(Qt.AlignLeft | Qt.AlignTop)
     for tone, icon, words in c.notes:
         dialog.body_column.addWidget(_note_line(tone, icon, words))
     return dialog
+
+
+def show_shares(dialog: ConfirmDialog, p: dict, config: Config) -> None:
+    """The shares, and what they come to, in an open `start_dialog`."""
+    dialog.split.set_split(p["split"], config, problem=bool(p["favorites_problem"]))
+    dialog.step_caption(1).setText(move_caption(p))
+    tone, words = share_note(p)
+    dialog.share_note.setText(words if tone else SHARES_KEPT)
+    set_tone(dialog.share_note, tone or "mid")
 
 
 def broken_dialog(broken: list[BrokenFolder], where: str, parent: QWidget | None, *,
@@ -1511,6 +1561,8 @@ class _NextRun(GlassPanel):
         batch.addWidget(self.batch)
         column.addLayout(batch)
 
+        self.split = BatchSplit()
+        column.addWidget(self.split)
         self.selection = label("", "type.bodySm", "mid")
         self.selection.setWordWrap(True)
         column.addWidget(self.selection)
@@ -1518,16 +1570,9 @@ class _NextRun(GlassPanel):
         self.reset.hide()
         column.addWidget(self.reset)
 
-        toggles = QVBoxLayout()
-        toggles.setSpacing(theme.SP_4)
         self.refresh = Toggle("Rebuild the playlist in Wallpaper Engine")
         self.refresh.setToolTip(REFRESH_TIP)
-        toggles.addWidget(self.refresh)
-        self.refresh_note = label("It restarts once: a few seconds without wallpapers.",
-                                  "type.caption", "lo")
-        self.refresh_note.setContentsMargins(theme.TOGGLE_TRACK[0] + theme.TOGGLE_GAP, 0, 0, 0)
-        toggles.addWidget(self.refresh_note)
-        column.addLayout(toggles)
+        column.addWidget(self.refresh)
 
         self._fact = QWidget()
         fact = QHBoxLayout(self._fact)
@@ -1561,6 +1606,25 @@ class _NextRun(GlassPanel):
                 "problem": self.problem._body.text() if not self.problem.isHidden() else ""}
 
 
+class _StepsScroll(QScrollArea):
+    """The steps, scrolling in a window too short for them. It asks for the least
+    it can do with, so that Start under it stays in view and "Next run" above
+    keeps its height."""
+
+    def __init__(self, steps: StepList):
+        super().__init__()
+        self.setFrameShape(QScrollArea.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setWidgetResizable(True)
+        self.setWidget(steps)
+
+    def sizeHint(self) -> QSize:                # noqa: N802 - Qt's name
+        return QSize(0, theme.ROTATOR_STEPS_MIN)
+
+    minimumSizeHint = sizeHint
+
+
 class _Plan(GlassPanel):
     """"What a run does": the steps, what each will do this time, and the
     button that starts it."""
@@ -1570,8 +1634,7 @@ class _Plan(GlassPanel):
         column = _column(self, theme.ROTATOR_PANEL_GAP)
         column.addWidget(Overline("What a run does"))
         self.steps = StepList()
-        column.addWidget(self.steps)
-        column.addStretch(1)
+        column.addWidget(_StepsScroll(self.steps), 1)
         self.start = AccentButton("Start rotation")
         self.start.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         column.addWidget(self.start)
@@ -1813,6 +1876,7 @@ class RotatorPage(Page):
         self._library_roots: tuple[str, str] = ("", "")
         self.scan_worker: ReserveScanWorker | None = None
         self.cleanup_worker: CleanupWorker | None = None
+        self._question: ConfirmDialog | None = None     # "Start run N?" while it is open
         self.rotation_worker: RotationWorker | None = None
         self.retry_worker: RetryWorker | None = None
         self.rebuild_worker: PlaylistRebuildWorker | None = None
@@ -1873,12 +1937,18 @@ class RotatorPage(Page):
         self.result = _Result()
         self.steps = _Steps()
         column.addWidget(self.next_run)
-        column.addWidget(self.plan, 1)
         column.addWidget(self.run_panel)
         column.addWidget(self.result)
         column.addWidget(self.steps, 1)
         self.side_scroll = SideScroll(side, theme.ROTATOR_SIDE)
-        body.addWidget(self.side_scroll)
+        self.side_scroll.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        # The plan, with Start, stands under what scrolls rather than in it.
+        left = QWidget()
+        install_surface(left)
+        under = _column(left, 0)
+        under.addWidget(self.side_scroll)
+        under.addWidget(self.plan, 1)
+        body.addWidget(left)
 
         self.right = QStackedWidget()
         self.right.addWidget(self._build_tables())
@@ -1888,6 +1958,7 @@ class RotatorPage(Page):
 
         n = self.next_run
         n.batch.valueChanged.connect(self._set_batch)
+        self._follow_split(n.split)
         n.refresh.toggled.connect(self._set_refresh)
         n.settings_link.clicked.connect(lambda: self.navigate.emit("settings"))
         n.reserve.validity_changed.connect(lambda _v: self._render_idle())
@@ -2068,7 +2139,6 @@ class RotatorPage(Page):
             n.refresh.setChecked(bool(c.refresh_playlist))
         finally:
             self._showing = False
-        n.refresh_note.setVisible(bool(c.refresh_playlist))
 
     def config_changed(self) -> None:
         """The Settings page saved the Rotator's settings."""
@@ -2099,11 +2169,22 @@ class RotatorPage(Page):
             self._facts_timer.start()
             self._render_idle()
 
+    def _follow_split(self, split: BatchSplit) -> None:
+        split.share_changed.connect(lambda which, value, unit: self._set_share(
+            which, value, unit, save=not split.dragging()))
+
+    def _set_share(self, which: str, value: int, unit: str, save: bool = True) -> None:
+        """A share of the batch was changed, in the panel or in "Start run N?"."""
+        setattr(self.config, f"{which}_share", value)
+        setattr(self.config, f"{which}_unit", unit)
+        if save:
+            self._save_config()
+        self._show_shares()
+
     def _set_refresh(self, on: bool) -> None:
         if self.state == "running" or self._showing:
             return      # the run has its answer already; or this is the config shown
         self.config.refresh_playlist = bool(on)
-        self.next_run.refresh_note.setVisible(bool(on))
         if self._save_config():
             self._facts_timer.start()
             self._render_idle()
@@ -2666,12 +2747,17 @@ class RotatorPage(Page):
         self.facts = facts
         number = len(self.history.runs) + 1
         notices = (self.history.notice, getattr(self.config, "notice", ""))
-        c = confirmation(facts.preview, number, refresh=self.config.refresh_playlist,
+        c = confirmation(with_shares(facts.preview, self.config), number,
+                         refresh=self.config.refresh_playlist,
                          labels=facts.labels, duplicates_folder=self.config.duplicates,
                          notices=notices)
-        dialog = start_dialog(c, self._dialog_parent())
+        dialog = self._question = start_dialog(c, self._dialog_parent())
         self.last_dialog = dialog
-        if not self._answer(dialog):
+        self._follow_split(dialog.split)
+        self._show_shares()
+        answer = self._answer(dialog)
+        self._question = None
+        if not answer:
             self._back_to_idle(None, "")
             return
         self._rotate(facts.preview, number)
@@ -3053,6 +3139,8 @@ class RotatorPage(Page):
         idle, running, done = state == "idle", state == "running", state == "done"
         self.next_run.setVisible(idle)
         self.plan.setVisible(idle)
+        self.side_scroll.widget().layout().setContentsMargins(
+            0, 0, 0, theme.PANEL_GAP if idle else 0)        # to the plan
         self.run_panel.setVisible(running)
         self.result.setVisible(done)
         self.steps.setVisible(running or done)
@@ -3081,19 +3169,10 @@ class RotatorPage(Page):
         number = len(self.history.runs) + 1 if self.history is not None else None
         n.head.set_subtitle(f"run {number}" if number else "")
         p = facts.preview if facts is not None else None
-        if p is not None:
-            tone, words = selection_line(p)
-            n.selection.setVisible(tone != "warn")
-            n.selection.setText(words)
-            n.reset.set_body(words if tone == "warn" else "")
-            n.reset.setVisible(tone == "warn")
-            n.set_protected(protected_line(p))
-        else:
-            n.selection.setVisible(True)
-            n.selection.setText("Counting the folders…" if self._offload.busy()
-                                or self.history is None else "")
-            n.reset.hide()
-            n.set_protected("")
+        n.reset.set_body(selection_line(p) if p is not None else "")
+        n.reset.setVisible(bool(n.reset.body()))
+        n.set_protected(protected_line(p) if p is not None else "")
+        self._show_shares()
         notices = [x for x in ((self.history.notice if self.history is not None else ""),
                                getattr(self.config, "notice", "")) if x]
         n.notice.set_body(" ".join(notices))
@@ -3106,12 +3185,39 @@ class RotatorPage(Page):
             problem = unset or ""
         n.problem.set_body(problem or "")
         n.problem.setVisible(bool(problem))
-        rows = plan_rows(p, batch=self.config.count, refresh=self.config.refresh_playlist,
-                         labels=facts.labels if facts is not None else None)
-        self.plan.steps.set_steps([(title, caption or "…") for title, caption in rows])
         self.plan.estimate.setText(estimate_line(facts.estimate if facts is not None else None))
         self.plan.start.setEnabled(not problem and self.state == "idle" and not self._busy()
                                    and self.history is not None)
+
+    def _show_shares(self) -> None:
+        """The split as the shares and the batch are now: in the panel, in what a
+        run does, and in "Start run N?" while it is open."""
+        n, facts, config = self.next_run, self.facts, self.config
+        p = facts.preview if facts is not None else None
+        if p is not None:
+            p = with_shares(p, config)
+        if p is not None and p["split"].batch:
+            n.split.set_split(p["split"], config, problem=bool(p["favorites_problem"]))
+        else:       # not counted yet, or nothing to draw from: the shares as asked
+            n.split.set_split(split_batch(config, available=config.count, favorites=config.count,
+                                          multiplied=config.count, both=0), config, counted=False)
+        tone, words = share_note(p) if p is not None else (
+            "", "Counting the folders…" if self._offload.busy() or self.history is None else "")
+        set_tone(n.selection, tone or "mid")
+        n.selection.setText(words)
+        n.selection.setVisible(bool(tone) or n.reset.isHidden())
+
+        rows = [(title, caption or "…") for title, caption in plan_rows(
+            p, batch=config.count, refresh=config.refresh_playlist,
+            labels=facts.labels if facts is not None else None)]
+        steps = self.plan.steps
+        if [steps.title(i) for i in range(len(steps))] == [title for title, _ in rows]:
+            for i, (_, caption) in enumerate(rows):
+                steps.set_step(i, caption=caption)
+        else:
+            steps.set_steps(rows)
+        if self._question is not None:
+            show_shares(self._question, p, config)
 
     def _left(self) -> str | None:
         if self._fixture_left is not None:
@@ -3329,10 +3435,12 @@ class RotatorPage(Page):
             self._set_state("idle")
             self.show_view(spec.get("view", "reserve"))
         if spec.get("dialog") == "confirm":
-            p = fixture.facts.preview
+            p = with_shares(fixture.facts.preview, self.config)
             c = confirmation(p, len(self.history.runs) + 1, refresh=self.config.refresh_playlist,
                              labels=fixture.facts.labels, duplicates_folder=self.config.duplicates)
-            self._show_fixture_dialog(start_dialog(c, self._dialog_parent()))
+            dialog = start_dialog(c, self._dialog_parent())
+            show_shares(dialog, p, self.config)
+            self._show_fixture_dialog(dialog)
         elif spec.get("dialog") == "broken":
             broken = fixture_broken(data, self.config.source)
             self._show_fixture_dialog(broken_dialog(broken, "the reserve", self._dialog_parent(),
@@ -3524,6 +3632,7 @@ def build_fixture(data: dict, spec: dict, now: datetime) -> _Fixture:
     p["protected"] = len(protected)
     p["projected_reserve"] = len(reserve) + p["returning"]
     p["will_reset"] = keep == 0
+    p["pools"] = {"available": keep or p["projected_reserve"], **p["pools"]}
     facts = NextRunFacts(None, p, tuple(data["facts"]["labels"]), data["facts"]["estimate"],
                          data["facts"]["duplicates"])
     return _Fixture({"reserve": reserve, "current": current + protected}, infos, by_id,

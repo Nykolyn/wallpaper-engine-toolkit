@@ -836,6 +836,17 @@ MARK_WASH_IN = 40        # px it takes to rise where it does not begin at the ro
 MARK_WASH_IN_EDGED = 24
 MARK_FRONT = 80          # px over which the light's front fades while it spreads
 
+SPLIT_GAP = 7            # the split of a batch: between its bar and its rows
+SPLIT_BAR = 28           # the bar with its edges, which are taller than it
+SPLIT_TRACK = 20
+SPLIT_GRIP = 6           # an edge's width, and while it is held or has the keyboard
+SPLIT_GRIP_HELD = 8
+SPLIT_GLYPH = 13         # the heart in the favorites' part
+SPLIT_SIGN = 14          # the heart and the × before the two names
+SPLIT_FIELD = 40         # a share's number, up to four digits
+SPLIT_SEGMENT_PAD = 6    # "% | number", tighter than a SegmentedControl on its own
+SPLIT_OUTCOME = 48       # "= 1 000", at least
+
 LIST_ROW_PAD = (8, 11)
 LIST_ROW_GAP = 11
 LIST_ROW_THUMB = 30      # a list row's square thumb
@@ -1063,6 +1074,7 @@ TABLE_PROGRESS_SWEEP = .35
 ROTATOR_SIDE = 330            # the left column: the next run, the run under way, its result
 ROTATOR_PANEL_GAP = 11        # a left panel's parts
 ROTATOR_FIELDS_GAP = 7        # FOLDERS: its overline and the two fields
+ROTATOR_STEPS_MIN = 40        # What a run does, scrolling, in a window too short for all of it
 RUN_PANEL_GAP = 12            # the run and result panels' parts
 RUN_HEAD_GAP = 9              # the pulse or the disc to the panel's title
 RUN_FIGURE_GAP = 14           # the ring to the count beside it
@@ -1275,6 +1287,7 @@ QAbstractSpinBox {
     $(font:type.mono)
     font-size: 9pt;
 }
+QAbstractSpinBox[bare="true"] { padding: 5px 2px; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border;
     width: 20px;

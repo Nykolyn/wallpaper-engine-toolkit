@@ -9,6 +9,7 @@ preview (`tools/kit_preview.py`).
 - buttons, inputs, selection, chips, panels: the controls.
 - format: how every number, size, duration and date is written.
 - paths, tags, progress, cards, tables, marks, thumbs: data display.
+- split: how a rotation's batch is shared out.
 - log, toast, statusline, dialogs: feedback — what reports work, and what
   asks before acting.
 - shell: the frame — the title bar, the sidebar and its items, the page header.
@@ -38,6 +39,7 @@ from .shell import (
     BrandMark, CaptionButton, NavItem, NavSection, NavState, NextInLoop, PageHeader, Sidebar,
     TitleBar,
 )
+from .split import BatchSplit
 from .statusline import StatusLine
 from .tables import (
     BusyCell, ButtonCell, ButtonsCell, Cell, CellButton, ChipCell, Column, DiscCell, Group,
@@ -62,7 +64,7 @@ __all__ = [
     "Chip", "chip_pixmap", "chip_size",
     "GlassPanel", "Overline", "Rule", "CardTitle", "Callout", "MetricStrip", "IconDisc",
     "EmptyState", "StepList", "ActivityLine", "Spinner",
-    "PathField", "TagSelect", "TagPopup",
+    "PathField", "TagSelect", "TagPopup", "BatchSplit",
     "ProgressBar", "ProgressRing",
     "StatCard", "MonitorCard", "MonitorView", "ToolTile",
     "Table", "TableModel", "TableHeader", "RowDelegate", "Column", "Cell", "ChipCell", "Group",
