@@ -122,6 +122,14 @@ TOKENS: dict[str, str] = {
     "danger.line": "rgba(255,107,107,.45)",
     "info.line": "rgba(127,178,255,.40)",
 
+    # A favorite: its heart and the edge of its preview, its name, and a control
+    # that shows favorites only. `favorite.off` is the hollow heart of the rest.
+    "favorite": "#FF86B0",
+    "favorite.name": "#FFD3E2",
+    "favorite.soft": "rgba(255,134,176,.16)",
+    "favorite.line": "rgba(255,134,176,.6)",
+    "favorite.off": "#8590A5",
+
     # the log console
     "console.text": "#D3D9E3",
     "console.dim": "#98A1B3",
@@ -806,6 +814,22 @@ TABLE_DISC = 18          # a DiscCell's disc
 TABLE_SPINNER = 14       # a BusyCell's ring
 TABLE_BUTTONS_GAP = 4    # between a ButtonsCell's glyph buttons
 DISC_GLYPH = 0.6         # a disc's glyph, as a share of the disc
+
+MARK = 28                # the favorite heart's square, all of it clickable
+MARK_GAP = (5, 3)        # the preview to the mark, the mark to the words
+MARK_GLYPH = 17          # the heart in it
+MARK_PRESSED = 0.88      # the heart's size while held
+MARK_RING = (22.75, 1.8, 115)   # the arc of a change being saved: diameter, stroke, degrees
+MARK_BANG = 12           # the "!" of a change Steam refused
+MARK_SHAKE = 3           # how far that shakes the mark, each way
+MARK_NAME_DIM = 0.75     # a favorite's name on a dimmed row, over DIM_OPACITY
+MARK_SORT = (36, 13)     # the header's heart that sorts: its button, the heart
+# The light behind a favorite's name: (where across the cell, `favorite` at this opacity)
+MARK_WASH = ((0.0, 0.2), (0.45, 0.15), (1.0, 0.0))
+MARK_WASH_EDGED = ((0.0, 0.2), (1.0, 0.0))      # on a row with an edge of its own, from the mark
+MARK_WASH_CARD = ((0.0, 0.24), (1.0, 0.08))
+MARK_WASH_IN = 40        # px it takes to rise where it does not begin at the row's own edge
+MARK_WASH_IN_EDGED = 24
 
 LIST_ROW_PAD = (8, 11)
 LIST_ROW_GAP = 11

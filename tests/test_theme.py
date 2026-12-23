@@ -97,6 +97,34 @@ for token in ("text.hi", "text.body", "text.mid"):
 check("text.onAccent on the accent fill is legible",
       theme.contrast(theme.color("text.onAccent"), theme.color("accent")) >= 4.5)
 
+# A favorite's name lies on its own light, over the ground its row has at rest
+# (under the pointer every tone gives up some, text.lo too). A dimmed row dims
+# its light with it.
+for under in (None, "surface.zebra", "accent.soft"):
+    row = ground if under is None else theme.composite(under, ground)
+    lit, dimmed = (theme.composite(theme.color("favorite", theme.MARK_WASH[0][1] * part), row)
+                   for part in (1.0, theme.DIM_OPACITY))
+    name = theme.color("favorite.name")
+    check(f"a favorite's name is legible on its light over {under or 'the panel'}",
+          theme.contrast(name, lit) >= 4.5)
+    name.setAlphaF(theme.MARK_NAME_DIM)
+    check("and dimmed with its row", theme.contrast(theme.composite(name, dimmed), dimmed) >= 4.5)
+    check("the quieter line under it reads as well as on a row without the light",
+          theme.contrast(theme.color("text.mid"), lit)
+          >= min(4.5, theme.contrast(theme.color("text.lo"), row)))
+    check("the heart stands out, full and hollow (3:1, a graphic)",
+          theme.contrast(theme.color("favorite"), lit) >= 3
+          and theme.contrast(theme.color("favorite.off"), row) >= 3)
+card = theme.composite(theme.color("favorite", theme.MARK_WASH_CARD[0][1]), ground)
+check("both lines are legible on a favorite's card",
+      theme.contrast(theme.color("favorite.name"), card) >= 4.5
+      and theme.contrast(theme.color("text.mid"), card) >= 4.5)
+filter_on = theme.composite("favorite.soft", ground)
+check("a control that shows favorites only reads on its fill",
+      theme.contrast(theme.color("favorite.name"), filter_on) >= 4.5)
+check("and the ! of a refused change on its disc",
+      theme.contrast(theme.color("text.onAccent"), theme.color("warn")) >= 4.5)
+
 
 # ---- type ---------------------------------------------------------------------------
 

@@ -49,7 +49,7 @@ def inked(image: QImage) -> list[QColor]:
 DESIGN_SET = ("overview rotator tracker review creator copier settings folder search "
               "refresh play pause stop check close chevD chevR warn info ext trash lock "
               "monitor clock dots drag").split()
-FROM_SCREENS = ("plus", "clipboard", "tag", "video", "folderPlus", "sortUp")
+FROM_SCREENS = ("plus", "clipboard", "tag", "video", "folderPlus", "sortUp", "heart", "heartFull")
 
 check("the design system's 26 icons are all there", all(n in ICON_NAMES for n in DESIGN_SET)
       and len(DESIGN_SET) == 26)

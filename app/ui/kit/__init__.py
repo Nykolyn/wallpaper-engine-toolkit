@@ -8,7 +8,7 @@ preview (`tools/kit_preview.py`).
   shadows and focus rings outside a widget's own rectangle.
 - buttons, inputs, selection, chips, panels: the controls.
 - format: how every number, size, duration and date is written.
-- paths, tags, progress, cards, tables, thumbs: data display.
+- paths, tags, progress, cards, tables, marks, thumbs: data display.
 - log, toast, statusline, dialogs: feedback — what reports work, and what
   asks before acting.
 - shell: the frame — the title bar, the sidebar and its items, the page header.
@@ -44,7 +44,7 @@ from .tables import (
     ListRow, ListRowDelegate, RowDelegate, RowList, SkeletonRows, Table, TableBar, TableFooter,
     TableHeader, TableModel, TableSummary, Thumb, buttons_width, disc_pixmap, paint_list_row,
     paint_spinner, paint_thumb,
-    CheckCell, TagsCell, ProgressCell, SpinCell,
+    CheckCell, MarkCell, TagsCell, ProgressCell, SpinCell,
 )
 from .tags import TagPopup, TagSelect
 from .thumbgrid import ThumbGrid
@@ -67,7 +67,7 @@ __all__ = [
     "Table", "TableModel", "TableHeader", "RowDelegate", "Column", "Cell", "ChipCell", "Group",
     "ButtonCell", "ButtonsCell", "CellButton", "buttons_width", "BusyCell", "DiscCell",
     "disc_pixmap", "paint_spinner",
-    "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
+    "MarkCell", "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
     "TableBar", "TableSummary", "TableFooter", "ListRow", "ListRowDelegate", "RowList",
     "SkeletonRows",
     "paint_list_row", "Thumb", "paint_thumb", "ThumbGrid", "ThumbLoader",

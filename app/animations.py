@@ -8,6 +8,8 @@ something just changed. The frame, table rows, dialogs and numbers never move.
 - `BASE` (140 ms): button fill, toggle knob, the cross-fade between pages.
 - `SLOW` (220 ms): progress width, a panel expanding.
 - `TOAST_IN` / `TOAST_OUT` (180 / 120 ms): a toast arriving and leaving.
+- `MARK_ADD` / `MARK_REMOVE` / `MARK_REFUSED` (340 / 160 / 320 ms): a favorite
+  lighting its row, letting go of it, and a change that did not hold.
 - `ease()`: the design's cubic-bezier(.2,.7,.3,1), used by everything except
   the spinners.
 
@@ -50,6 +52,12 @@ FLASH = 4 * SLOW
 # anim.toastIn: a toast fades in rising over 180 ms, and fades out over 120.
 TOAST_IN = 180
 TOAST_OUT = 120
+
+# A favorite's mark (kit/marks.py). Adding is the moment worth seeing; removing
+# lets go in half the time.
+MARK_ADD = 340
+MARK_REMOVE = 160
+MARK_REFUSED = 320
 
 # Set from Windows' "Show animations in Windows" by theme.apply().
 ENABLED = True

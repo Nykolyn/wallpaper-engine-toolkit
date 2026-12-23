@@ -2297,6 +2297,94 @@ def grab_dialogs(folder: Path) -> list[Path]:
 
 # ---- the page -------------------------------------------------------------------------
 
+# ---- 19 the favorite's mark --------------------------------------------------------------------
+
+def marks_section() -> Section:
+    from app.ui.kit import Cell, Column, GlassPanel, MarkCell, Table, TableModel, ThumbGrid
+
+    section = Section(19, "The favorite's mark",
+                      "A heart between the preview and the name (MarkCell), and the row lit from "
+                      "it: 28 px that take a click of their own, or Ctrl+D. Each state has a shape "
+                      "of its own; the heart over the column sorts. Click one: adding spreads the "
+                      "light in 340 ms, removing lets go in 160.")
+    previews = synthetic_previews()
+
+    class Marked(TableModel):
+        def cell(self, item, c):
+            title, mark, note = item
+            if c == len(self.columns) - 2:
+                return MarkCell(title, "text.hi" if note == "on screen" else None, mark=mark,
+                                icon="lock" if note == "[protected]" else None,
+                                sub="the playlist entry is stale" if note == "stale" else "")
+            if c == len(self.columns) - 1:
+                return Cell(note, "accent.hover", strong=True) if note == "on screen" else note
+            return f"{self.items().index(item) + 1:03d}"
+
+        def mark_key(self, item):
+            return None if item[1] == "unknown" else item[1].endswith("on")
+
+        def thumb_source(self, item):
+            return previews[self.items().index(item) % len(previews)]
+
+        def row_dimmed(self, item):
+            return item[2] == "shown"
+
+    def toggled(view, model):
+        def toggle(row, *_):
+            item = model.item_at(row)
+            on = not model.mark_key(item)
+            item[1] = "on" if on else "off"
+            view.play_mark(row, "add" if on else "remove")
+        return toggle
+
+    def filled(table, model, height):
+        panel = GlassPanel(padding="none")
+        inside = QVBoxLayout(panel)
+        inside.setContentsMargins(0, 0, 0, 0)
+        table.setModel(model)
+        table.setFixedHeight(height)
+        inside.addWidget(table)
+        section.body.addWidget(panel)
+
+    name = Column("Folder", None, thumb="rowxs", font="type.folder", mark=True)
+    states = Marked([name, Column("", 110, mono=True, tone="text.mid")],
+                    [["Paper Lanterns", "on", "on"], ["Harbour Pine", "off", "off"],
+                     ["Tram Window", "on", "on, hovered"], ["Quiet Moth", "unknown", "unknown"], ["Prism Quiet", "saving-on", "saving-on"],
+                     ["Cedar Mist", "saving-off", "saving-off"], ["Red Signal", "refused-on", "refused-on"],
+                     ["Low Orbit", "refused-off", "refused-off"], ["Night Bus", "on", "[protected]"],
+                     ["Slow Ferry", "on", "stale"]])
+    table = Table()
+    filled(table, states, table.horizontalHeader().sizeHint().height()
+           + len(states.items()) * (theme.THUMB["rowxs"][1] + 2 * theme.TABLE_ROW_PAD))
+    table.action_clicked.connect(toggled(table, states))
+    section.hover_rows = [(table, 2)]
+
+    section.body.addWidget(overline("Over the rows that have a look of their own · sorted by the mark"))
+    playlist = Marked([Column("#", 32, "right", mono=True, tone="text.lo"), name,
+                       Column("State", 110, "right", mono=True, tone="text.mid")],
+                      [["Prism Quiet", "on", "on screen"], ["Harbour Pine", "off", "queued"],
+                       ["Low Orbit", "on", "shown"], ["Cedar Mist", "off", "shown"],
+                       ["Ember Station", "on", "queued"]])
+    playlist.sort_by_mark()
+    tracker = Table()
+    filled(tracker, playlist, tracker.horizontalHeader().sizeHint().height()
+           + len(playlist.items()) * (theme.THUMB["rowxs"][1] + 2 * theme.TABLE_ROW_PAD))
+    tracker.selectRow(0)
+    tracker.action_clicked.connect(toggled(tracker, playlist))
+
+    section.body.addWidget(overline("On a ThumbGrid's cards"))
+    cards = Marked([name, Column("State")],
+                   [["Prism Quiet", "on", "on screen"], ["Harbour Pine", "off", "queued"],
+                    ["Low Orbit", "on", "shown"], ["Quiet Moth", "unknown", "queued"]])
+    grid = ThumbGrid(0, (1,))
+    grid.setModel(cards)
+    grid.setCurrentIndex(cards.index(0, 0))
+    grid.setFixedHeight(theme.THUMB["row"][1] + 70)
+    grid.mark_clicked.connect(toggled(grid, cards))
+    section.body.addWidget(grid)
+    return section
+
+
 # Every section, in the design system's order. Kit steps add theirs here.
 SECTIONS = {
     "color": color_section,
@@ -2317,6 +2405,7 @@ SECTIONS = {
     "empty": empty_section,
     "feedback": feedback_section,
     "shell": shell_section,
+    "marks": marks_section,
 }
 
 
