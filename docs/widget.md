@@ -29,12 +29,10 @@ the session; there are no previews.
 Both designs share the rounded **Glass Panel** in expanded mode, with a status
 dot beside each monitor and more room for the wallpaper title and size.
 
-**The glass says whether the wallpaper is a favorite.** A favorite's is lit from
-coral through rose to plum, with a rose rim and a full heart; any other
-wallpaper's runs from teal-blue through indigo to lilac, with a hairline rim and
-a hollow heart. While the favorites are not known yet, the rim and the heart are
-broken lines, so no state depends on its colour. In Expanded a favorite's whole
-row is lit and the heart stands before the wallpaper's name. While Steam saves a
+**The heart says whether the wallpaper is a favorite**: full and rose if it is, hollow
+if it is not, a broken line while the favorites are not known yet. Nothing else
+changes with it, neither the glass nor the words. In Expanded it stands before the
+wallpaper's name. While Steam saves a
 change the widget says **Saving…**, and **Steam refused** with a "!" on the heart
 when it did not hold: in place of the percentage, of the number left (Rings) or
 of the file's size (Expanded). A local copy's change that could not be written
@@ -57,25 +55,18 @@ shown, the tracker also reads Steam's list if nobody did for a day: it looks a m
 after it starts at the earliest, and then every hour. Without Steam the last list
 stays, `data/tracker.log` has a line about it, and the tracker tries again later.
 
-**The light moves while the wallpaper plays** and its timer is known: soft bands
-of these colours travel the way progress does, left to right across the
-Rectangles, clockwise around the Rings, and through a favorite's row in Expanded.
-A loop takes 14 seconds, and two monitors are half a loop apart. When the
-wallpaper pauses, the playlist finishes or the timer is lost, the light slows for
-three seconds, stops where it is and dims; it goes on from there. A hidden widget
-moves nothing. A wallpaper that becomes a favorite is lit from its heart outwards,
-one that stops being a favorite cools at once, and the next wallpaper's glass
-fades in. Only the widget whose heart was clicked plays that; another one showing
-the same wallpaper, and a change made in the window, fades over quietly. With
-Windows' **Animation effects** off the light stands still and every
-change is immediate.
+**The glass stands still** while the wallpaper plays. Only the heart is animated, once
+and for less than half a second, when it changes: it fills, drains, or shakes when
+Steam refused. Only the widget whose heart was clicked plays that; another one showing
+the same wallpaper, a change made in the window, and the next wallpaper fade over
+quietly. With Windows' **Animation effects** off every change is immediate.
 
-The glass is painted by the widget itself: smoke, light, rims and a soft shadow,
+The glass is painted by the widget itself: smoke, fills, rims and a soft shadow,
 with smooth edges at any display scaling. Only the lenses, circle or panel are
 drawn; everything around them is fully transparent and lets clicks through.
 Windows cannot blur behind a shape like two overlapping lenses, so what little of
 the desktop shows through the glass is not blurred. Words keep a contrast of at
-least 4.5:1 and the heart 3:1 over any wallpaper, at every place of the light.
+least 4.5:1 and the heart 3:1 over any wallpaper.
 The widget does not take desktop screenshots.
 
 Colours and material transparency are fixed across all profiles; old saved colour

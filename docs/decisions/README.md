@@ -67,7 +67,8 @@ edited in place, with the pull request added to `source`.
 | 2026-12-23 | [The favorite's heart keeps 3:1 on every ground, over the mock-up's exact tones](2026-12-23-heart-contrast.md) | ui |
 | 2026-12-23 | [A Workshop wallpaper's favorite is Steam's; every copy has its own](2026-12-23-favorites-steam-and-local.md) | data, steam, rotator |
 | 2026-12-23 | [A batch keeps guaranteed shares for favorites and for a Multiplier above 1](2026-12-23-batch-shares.md) | rotator |
-| 2026-12-23 | [The desktop widget's glass is lit, and its light moves while the wallpaper plays](2026-12-23-living-widget-glass.md) | ui |
+| 2026-12-23 | [The desktop widget's glass is lit, and its light moves while the wallpaper plays](2026-12-23-living-widget-glass.md) (superseded) | ui |
+| 2026-12-24 | [The desktop widget's glass is plain and stands still; only the heart shows a favorite](2026-12-24-still-widget-glass.md) | ui |
 
 Longer design write-ups that led to some of these are in
 [`superpowers/specs`](../superpowers/specs/) and their build plans in

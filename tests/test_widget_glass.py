@@ -46,14 +46,8 @@ for design in ("rectangles", "rings"):
         widget._set_option("size", edge)
         image = widget.grab().toImage()
         point = (.55, .15) if design == "rectangles" else (.5, .87)     # clear of fills, rings and words
-        faces = [image.pixelColor(round(edge * point[0]), round(edge * point[1])).alpha()]
-        clock.paused = True
-        widget.render([progress], {"Monitor1": clock}, progress)
-        faces.append(widget.grab().toImage().pixelColor(round(edge * point[0]), round(edge * point[1])).alpha())
-        clock.paused = False
-        widget.render([progress], {"Monitor1": clock}, progress)
-        check(f"{design} {edge}: a little of the desktop shows through the lit glass, and more at rest {faces}",
-              240 <= faces[0] < 255 and 225 <= faces[1] < faces[0])
+        face = image.pixelColor(round(edge * point[0]), round(edge * point[1])).alpha()
+        check(f"{design} {edge}: a little of the desktop shows through the glass ({face})", 215 <= face < 240)
         check(f"{design} {edge}: outer corner is transparent", image.pixelColor(0, 0).alpha() == 0)
     widget._set_option("mode", "expanded")
     image = widget.grab().toImage()

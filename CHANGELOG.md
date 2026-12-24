@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The desktop widget is calm again.** Its glass is plain and dark for every wallpaper
+  and nothing in it moves; only the heart, full or hollow, says whether the wallpaper
+  is a favorite, and it alone is animated when you change it.
+
 ## [4.12.0] - 2026-12-23
 
 ### Added
