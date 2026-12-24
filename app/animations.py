@@ -10,11 +10,9 @@ something just changed. The frame, table rows, dialogs and numbers never move.
 - `TOAST_IN` / `TOAST_OUT` (180 / 120 ms): a toast arriving and leaving.
 - `MARK_ADD` / `MARK_REMOVE` / `MARK_REFUSED` (340 / 160 / 320 ms): a favorite
   lighting its row, letting go of it, and a change that did not hold.
-- `GLASS_ADD` / `GLASS_REMOVE` / `GLASS_REFUSED` / `GLASS_QUIET` (380 / 190 /
-  380 / 400 ms): the same on the desktop widget's glass, and its cross-fade when
+- `HEART_ADD` / `HEART_REMOVE` / `HEART_REFUSED` / `HEART_QUIET` (240 / 190 /
+  380 / 400 ms): the same for the desktop widget's heart, and its cross-fade when
   the wallpaper changes by itself.
-- `TIDE_LOOP` (14 s): the light in that glass while the wallpaper plays, a tick
-  every `TIDE_TICK` (83 ms); `TIDE_EASE` (3 s) to come to rest or get going.
 - `ease()`: the design's cubic-bezier(.2,.7,.3,1), used by everything except
   the spinners.
 
@@ -64,17 +62,11 @@ MARK_ADD = 340
 MARK_REMOVE = 160
 MARK_REFUSED = 320
 
-# The desktop widget's glass (widget_glass.py). It is larger than a row's heart
-# and stands alone on the desktop, so its changes take a little longer.
-GLASS_ADD = 380
-GLASS_REMOVE = 190
-GLASS_REFUSED = 380
-GLASS_QUIET = 400
-
-# Its light is the one animation that runs all day: slow, and 12 ticks a second.
-TIDE_LOOP = 14_000
-TIDE_TICK = 83
-TIDE_EASE = 3_000
+# The desktop widget's heart (widget_glass.py).
+HEART_ADD = 240
+HEART_REMOVE = 190
+HEART_REFUSED = 380
+HEART_QUIET = 400
 
 # Set from Windows' "Show animations in Windows" by theme.apply().
 ENABLED = True
@@ -82,10 +74,10 @@ ENABLED = True
 
 def ease() -> QEasingCurve:
     """ease.standard: cubic-bezier(.2,.7,.3,1) — quick off the mark, soft landing."""
-    return bezier((0.2, 0.7), (0.3, 1.0))
+    return _bezier((0.2, 0.7), (0.3, 1.0))
 
 
-def bezier(c1: tuple[float, float], c2: tuple[float, float]) -> QEasingCurve:
+def _bezier(c1: tuple[float, float], c2: tuple[float, float]) -> QEasingCurve:
     curve = QEasingCurve(QEasingCurve.BezierSpline)
     curve.addCubicBezierSegment(QPointF(*c1), QPointF(*c2), QPointF(1.0, 1.0))
     return curve
@@ -396,9 +388,9 @@ VALUES = {"spin": _spin, "pulse": _pulse, "shimmer": _shimmer,
 # name: (period in ms, curve factory or None for linear)
 LOOPS = {
     "spin": (900, None),                                          # anim.spin
-    "pulse": (1600, lambda: bezier((0.42, 0.0), (0.58, 1.0))),   # anim.pulse
-    "shimmer": (1600, lambda: bezier((0.42, 0.0), (0.58, 1.0))), # anim.shimmer
-    "indeterminate": (1400, lambda: bezier((0.4, 0.0), (0.6, 1.0))),  # anim.indeterminate
+    "pulse": (1600, lambda: _bezier((0.42, 0.0), (0.58, 1.0))),   # anim.pulse
+    "shimmer": (1600, lambda: _bezier((0.42, 0.0), (0.58, 1.0))), # anim.shimmer
+    "indeterminate": (1400, lambda: _bezier((0.4, 0.0), (0.6, 1.0))),  # anim.indeterminate
 }
 
 _drivers: dict[str, LoopDriver] = {}

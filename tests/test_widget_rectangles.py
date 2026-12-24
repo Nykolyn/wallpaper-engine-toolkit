@@ -95,12 +95,9 @@ for size in (112, 144, 176):
         images = []
         for fraction in (0, .01, .99, 1):
             shares = (fraction, .5) if channel == "playlist" else (.5, fraction)
-            images += [glass.Glass(glass.Look("rectangles", size, lit, "running", shares), 1).still(
-                glass.Living()).toImage() for lit in (False, True)]
-        check(f"{size}: first percent of {channel} progress is visible, on a favorite too",
-              images[0] != images[2] and images[1] != images[3])
-        check(f"{size}: {channel} only looks complete at 100 percent",
-              images[4] != images[6] and images[5] != images[7])
+            images.append(glass.lens_picture(glass.Look("rectangles", size, "running", shares), 1).toImage())
+        check(f"{size}: first percent of {channel} progress is visible", images[0] != images[1])
+        check(f"{size}: {channel} only looks complete at 100 percent", images[2] != images[3])
 
 actual_text = QPainter.drawText
 drawn = []

@@ -24,5 +24,4 @@ inherited.
 
 **Consequences.** When the window freezes, read `window-hangs.log` /
 `tracker-hangs.log` before theorising. `tests/perf_gallery.py` measures the
-gallery under contention. One animation is excepted, on terms of its own:
-[the desktop widget's light](2026-12-23-living-widget-glass.md).
+gallery under contention.

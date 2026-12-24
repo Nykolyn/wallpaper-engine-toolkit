@@ -1,6 +1,7 @@
 ---
 date: 2026-12-23
-status: accepted
+status: superseded
+superseded_by: "[The glass is plain and stands still](2026-12-24-still-widget-glass.md)"
 source: "owner, in chat; measured on the favorites branch"
 tags: [ui]
 ---

@@ -1,18 +1,18 @@
 """Tray-shaped or circular desktop readings, owned by the tray.
 
 Only existing readings and asynchronously supplied metadata are written here, on
-the glass that `widget_glass` prepares and lights.
+the glass that `widget_glass` prepares.
 Qt owns native movement and DPI; positions use each screen's logical work area.
 """
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QActionGroup, QBrush, QColor, QFont, QFontMetricsF, QIcon, QKeySequence,
                           QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMenu,
-                              QScrollArea, QStyle, QStyleOptionToolButton, QToolButton, QVBoxLayout, QWidget)
+                              QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from . import animations, theme, tray_words as words, widget_glass as glass
 from .engines.favorites import mark_key
@@ -96,27 +96,6 @@ _PLAYER_STYLE = ("QToolButton { border-radius: 13px; background: rgba(255,255,25
                  " QToolButton:hover { background: rgba(255,255,255,.16); }")
 
 
-class _PlayerButton(QToolButton):
-    """A button drawn once for each of its looks: the light under it moves 12 times
-    a second, and a styled button is dear to draw."""
-
-    _face = _made_for = None
-
-    def paintEvent(self, event):  # noqa: N802
-        option = QStyleOptionToolButton()
-        self.initStyleOption(option)
-        made_for = option.state, option.icon.cacheKey(), self.devicePixelRatioF()
-        if made_for != self._made_for:
-            self._made_for, self._face = made_for, QPixmap(self.size() * made_for[2])
-            self._face.setDevicePixelRatio(made_for[2])
-            self._face.fill(Qt.transparent)
-            painter = QPainter(self._face)
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)       # as Qt does on a widget at 150 %
-            self.style().drawComplexControl(QStyle.CC_ToolButton, option, painter, self)
-            painter.end()
-        QPainter(self).drawPixmap(0, 0, self._face)
-
-
 class _Heart(QWidget):
     """The place around a row's heart that takes the pointer; the row paints both."""
 
@@ -151,12 +130,11 @@ class MonitorRow(QWidget):
         self.favorite, self.wallpaper, self.folder = "unknown", None, ""
         self.asked = False                  # the next change was asked for on this row's heart
         self.heart = _Heart(self)
-        self.living, self.loop_start = glass.Living(), 0.0
         self._change = None
         self.forget()
 
     def _player_button(self, callback):
-        button = _PlayerButton(self)
+        button = QToolButton(self)
         button.setFixedSize(PLAYER_BUTTON, PLAYER_BUTTON)
         button.setStyleSheet(_PLAYER_STYLE)
         button.clicked.connect(callback)
@@ -250,65 +228,46 @@ class MonitorRow(QWidget):
         self._render_heart(note)
         if not (animations.ENABLED and self.isVisible()):
             self.settle()
-        if not animations.ENABLED:
-            self.living.phase = glass.STILL
         self.update()
 
-    # -- the glass, its light and what is written on it
-
-    @property
-    def playing(self) -> bool:
-        return self.state == RUNNING
-
-    @property
-    def moving(self) -> bool:
-        return self.playing or self.living.strength > 0 or self._change is not None
+    # -- the glass, the heart's changes and what is written on it
 
     @property
     def changing(self) -> bool:
         return self._change is not None
 
     def advance(self, ms) -> None:
-        """`ms` later: only what moved is painted again."""
-        if not self.moving:
-            return
-        self.living.advance(ms, self.playing)
+        """`ms` later in a change, if there is one."""
         if self._change is not None:
             self._change.ms += ms
             if self._change.over:
                 self._change = None
             self.update()
-        elif self._glass is not None:
-            self.update(self._glass.area)
 
     def settle(self):
         """There at once: nobody sees it get there."""
         self._change = None
-        self.living.settle(self.playing)
 
     def forget(self):
         """Prepare the pictures again at the next paint."""
         self._glass = self._ink = self._written = None
 
     def _start_change(self, favorite, wallpaper):
-        """What a new favorite or wallpaper looks like on its way in."""
+        """The heart's way from the state shown to the new one."""
         was, now = glass.is_lit(self.favorite), glass.is_lit(favorite)
-        if wallpaper == self.wallpaper and was == now:
+        other = wallpaper != self.wallpaper
+        if was == now and not other:
             return
         asked, self.asked = self.asked, False
-        if wallpaper != self.wallpaper or None in (was, now) or not asked:
+        if was == now:
+            return
+        if other or None in (was, now) or not asked:
             kind = "quiet"
         else:
             kind = "refused" if favorite.startswith("refused") else "add" if now else "remove"
-        if self._glass is None or not (animations.ENABLED and self.isVisible()):
-            self._change = None
-            return
+        seen = self._glass is not None and animations.ENABLED and self.isVisible()
         running = self._change
-        if running is None:
-            self._change = glass.Change(kind, self._glass.still(self.living), bool(was))
-        else:
-            self._change = glass.Change(kind, running.picture(self._glass, self.living), bool(was),
-                                        running.heart(bool(self._glass.look.lit)))
+        self._change = glass.Change(kind, bool(was), running and running.heart(bool(was))) if seen else None
 
     def _prepare(self):
         """The pictures for this reading, where the last ones no longer say it."""
@@ -321,13 +280,10 @@ class MonitorRow(QWidget):
             shares = self.fraction, self.playlist_fraction
         look = glass.Look("rectangles" if rectangles else "rings",
                           min(self.width(), self.height()) if self.compact else ROW_EDGE,
-                          glass.is_lit(self.favorite), self.state, shares,
-                          None if self.compact else (self.width(), self.height()))
-        if self._glass is None or (self._glass.look, self._glass.dpr) != (look, dpr):
-            self._glass = glass.Glass(look, dpr)
-        if self._change is not None and self._change.before.size() != self._pixels(dpr):
-            self._change = None             # the widget took another shape meanwhile
-        written = (look, dpr, self.monitor, self.timer_text, self.remaining, self.progress and self.progress.percent,
+                          self.state, shares)
+        if self._glass is None or self._glass[0] != (look, dpr):
+            self._glass = (look, dpr), glass.lens_picture(look, dpr)
+        written = (look, dpr, self.width(), self.height(), self.monitor, self.timer_text, self.remaining, self.progress and self.progress.percent,
                    self.progress and self.progress.playlist, self.wallpaper_title, self.size_text, self.favorite,
                    self.y() > 0, self.hasFocus(), self.changing, self.heart.underMouse())
         if written != self._written:
@@ -356,10 +312,7 @@ class MonitorRow(QWidget):
     def paintEvent(self, event):  # noqa: N802
         self._prepare()
         painter = QPainter(self)
-        if self._change is None:
-            self._glass.paint(painter, self.living)
-        else:
-            painter.drawPixmap(0, 0, self._change.picture(self._glass, self.living))
+        painter.drawPixmap(QPointF() if self.compact else glass.ROW_LENS, self._glass[1])
         painter.drawPixmap(0, 0, self._ink)
         if self._change is not None:
             self._paint_heart(painter)
@@ -379,7 +332,7 @@ class MonitorRow(QWidget):
             self._write_rings(painter, look.edge, word if self.compact else "")
         painter.restore()
         if not self.compact:
-            self._write_row(painter, look, word)
+            self._write_row(painter, word)
         if self.hasFocus():
             self._paint_focus(painter, look)
 
@@ -415,16 +368,15 @@ class MonitorRow(QWidget):
         line(.44 if self.compact else .43, .28, self.timer_text, _numbers(d * .19), QColor(Qt.white))
         line(.605 if self.compact else .65, .16, count, _sans(max(9.0, d * .072)))
 
-    def _write_row(self, painter, look, word):
+    def _write_row(self, painter, word):
         start, right = 106, self.width() - 16
-        small = "widget.row.note" if look.lit else "text.mid"
         _text(painter, QRectF(start, 11, max(0, right - 76 - start), 22), self.monitor, "type.h3", "text.hi")
         state_width = QFontMetricsF(theme.font("type.caption")).horizontalAdvance(STATE_TEXT[self.state])
         painter.setPen(Qt.NoPen)
         painter.setBrush(theme.color(STATE_COLOUR[self.state]))
         painter.drawEllipse(QRectF(right - state_width - 9, 21, 4, 4))
         _text(painter, QRectF(right - 56, 12, 56, 20), STATE_TEXT[self.state],
-              "type.caption", small, Qt.AlignRight | Qt.AlignVCenter)
+              "type.caption", "text.mid", Qt.AlignRight | Qt.AlignVCenter)
         player = 2 * PLAYER_BUTTON + PLAYER_GAP + 9
         _text(painter, QRectF(start, 38, max(0, right - player - start), 20),
               self.progress.playlist if self.progress else "No playlist", "type.bodySm", "text.body")
@@ -432,9 +384,9 @@ class MonitorRow(QWidget):
         size_width = QFontMetricsF(theme.font("type.caption")).horizontalAdvance(size)
         title = glass.ROW_HEART.x() + 17
         _text(painter, QRectF(title, 67, max(0, right - size_width - 9 - title), 20),
-              self.wallpaper_title, "type.bodySm", "favorite.name" if look.lit else "text.mid")
+              self.wallpaper_title, "type.bodySm", "text.mid")
         _text(painter, QRectF(right - size_width, 67, size_width, 20),
-              size, "type.caption", "text.hi" if word else small, Qt.AlignRight | Qt.AlignVCenter)
+              size, "type.caption", "text.hi" if word else "text.mid", Qt.AlignRight | Qt.AlignVCenter)
         if self.y() > 0:
             divider = QLinearGradient(16, 0, right, 0)
             divider.setColorAt(0, QColor(255, 255, 255, 0))
@@ -447,7 +399,7 @@ class MonitorRow(QWidget):
         on a dark line of its own: blue alone is lost on a red wallpaper."""
         everywhere = QPainterPath()
         everywhere.addRect(QRectF(self.rect()))
-        if look.row:
+        if not self.compact:
             left, top = glass.ROW_INSET
             path = QPainterPath()
             path.addRoundedRect(QRectF(self.rect()).adjusted(left, top, -left, -top), glass.ROW_RADIUS, glass.ROW_RADIUS)
@@ -456,7 +408,7 @@ class MonitorRow(QWidget):
             path = glass.lens_path(look.design, look.edge, -1)
             widths = (("widget.focus.edge", 6.5), ("accent", 4))
         painter.save()                          # the heart is drawn after it, inside
-        if not look.row:
+        if self.compact:
             painter.setClipPath(everywhere.subtracted(path))
         for colour, width in widths:
             painter.strokePath(path, QPen(theme.color(colour), width))
@@ -526,9 +478,10 @@ class DesktopWidget(QWidget):
             QShortcut(QKeySequence(shortcut), self, activated=callback)
         for key, dx, dy in (("Left", -10, 0), ("Right", 10, 0), ("Up", 0, -10), ("Down", 0, 10)):
             QShortcut(QKeySequence(f"Alt+{key}"), self, activated=lambda x=dx, y=dy: self._nudge(x, y))
-        # One timer for every row's light, and none while no light moves or none is seen.
-        self._light, self._light_clock = QTimer(self), QElapsedTimer()
-        self._light.timeout.connect(lambda: self._advance(self._light_clock.restart()))
+        # One timer for every row's change; nothing runs between them.
+        self._motion, self._motion_clock = QTimer(self), QElapsedTimer()
+        self._motion.setInterval(animations.LoopDriver.FRAME)
+        self._motion.timeout.connect(lambda: self._advance(self._motion_clock.restart()))
         self._panel = None
         app = QApplication.instance()
         app.screenAdded.connect(self._screen_added)
@@ -541,16 +494,14 @@ class DesktopWidget(QWidget):
     def _advance(self, ms):
         for row in self.rows:
             row.advance(ms)
-        self._sync_light()
+        self._sync_motion()
 
-    def _sync_light(self):
-        if not (animations.ENABLED and self.isVisible() and any(row.moving for row in self.rows)):
-            self._light.stop()
-            return
-        pace = animations.LoopDriver.FRAME if any(row.changing for row in self.rows) else animations.TIDE_TICK
-        if not self._light.isActive() or self._light.interval() != pace:
-            self._light_clock.start()           # a change does not count the slow tick it began in
-            self._light.start(pace)
+    def _sync_motion(self):
+        if not any(row.changing for row in self.rows):
+            self._motion.stop()
+        elif not self._motion.isActive():
+            self._motion_clock.start()
+            self._motion.start()
 
     def _button(self, text, description, callback, icon=""):
         button = QToolButton(self.header)
@@ -612,11 +563,7 @@ class DesktopWidget(QWidget):
                 row.heart.installEventFilter(self)
                 row.player_clicked.connect(self.player_requested.emit)
                 self.row_layout.addWidget(row)
-        known = list(dict.fromkeys((*monitors, *readings)))
         for row, name in zip(self.rows, names):
-            # Two monitors are half a loop apart, in one widget or in one each.
-            start = known.index(name) % 2 / 2 if name in known else 0.0
-            row.living.phase, row.loop_start = (row.living.phase + start - row.loop_start) % 1, start
             progress = readings.get(name)
             current = getattr(progress, "current", None)
             item = (metadata or {}).get(current, {})
@@ -631,7 +578,7 @@ class DesktopWidget(QWidget):
         self.setAccessibleName(self.rows[0].accessibleName() if self.mode == "compact" else "Wallpaper playlists")
         self.setAccessibleDescription(self.rows[0].accessibleDescription())
         self.setToolTip(self.rows[0].toolTip())
-        self._sync_light()
+        self._sync_motion()
         self.update()
 
     def _ask_favorite(self, folder, monitor, on):
@@ -862,7 +809,6 @@ class DesktopWidget(QWidget):
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
-        self._sync_light()
         if not self._restored:
             self._restore_position()
             self.windowHandle().screenChanged.connect(lambda _screen: self._position_timer.start(150))
@@ -871,7 +817,7 @@ class DesktopWidget(QWidget):
     def hideEvent(self, event):  # noqa: N802
         super().hideEvent(event)
         self._pressed = None
-        self._light.stop()
+        self._motion.stop()
         for row in self.rows:
             row.settle()
 
