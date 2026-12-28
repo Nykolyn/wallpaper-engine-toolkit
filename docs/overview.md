@@ -21,7 +21,7 @@ beside the title moves on with the minute.
 
 | Card | What it is | When it has none |
 |---|---|---|
-| **Reserve** | Folders in the reserve, and how many wallpapers have quota remaining after the current batch returns. | *set the reserve folder in Settings* (a link), or *reserve folder not found* |
+| **Reserve** | Folders in the reserve, and how many wallpapers are not shown yet in this [cycle](rotator.md#the-cycle), what is in `myprojects` now counted too. | *set the reserve folder in Settings* (a link), or *reserve folder not found* |
 | **In rotation** | Folders in `myprojects` now, `[protected]` ones not counted; and how many today's runs swapped in, once one has. | *set the myprojects folder in Settings* |
 | **Playlist** | The leading monitor's count, `4 / 201`, and how many are still to go. It turns green when every wallpaper has been shown. | *no playlist counted yet* |
 | **New since last review** | What the last Review scan found, in amber while it waits to be reviewed, and from how many authors. | *no scan yet*; once a review is finished, *reviewed … · no scan since*, because what is new is not known again until the next scan |
@@ -52,9 +52,11 @@ The tile of whatever is running is outlined in blue with a pulsing dot. A tile
 opens its page, as does **Open Rotator →**.
 
 Under the tiles, one sentence says what the next run will do: *The next run
-draws 1 000 from 8 204 wallpapers with quota remaining, weighted by their
-remaining appearances.* A tail of 640 eligible wallpapers produces a batch
-of 640; the next cycle starts only after every eligible quota is exhausted.
+draws 1 000 wallpapers; 8 204 are not shown yet in this cycle.* When all of them
+have been, it says that the next run begins [a new
+cycle](rotator.md#a-new-cycle), and how many it draws; a size that depends on
+the draw is a range, *90–95*. With a folder that cannot be moved it says that
+every wallpaper *that could be moved* has been shown.
 A rotation is always started by hand, on the [Rotator](rotator.md)
 page; nothing here starts one.
 

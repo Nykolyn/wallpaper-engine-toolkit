@@ -1,6 +1,7 @@
 """Core file-system logic: scanning, rotation, duplicate handling."""
 from __future__ import annotations
 
+import math
 import os
 import random
 import shutil
@@ -9,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import AbstractSet as Set, Callable, Mapping, Optional
 
 from .config import Config, History, RunRecord, new_run_id
 from ..favorites import Favorites, FavoritesStore
@@ -405,12 +406,118 @@ def share_size(value: int, unit: str, batch: int) -> int:
     return min(wanted, batch)
 
 
+def state_of(multiplier: int, remaining: int) -> str:
+    """Where a wallpaper is in this cycle: "not" shown, "partly" shown or "used" up."""
+    if remaining == multiplier:
+        return "not"
+    return "partly" if remaining else "used"
+
+
+@dataclass(frozen=True)
+class Tally:
+    """The wallpapers a run can draw from, counted by whether they have a Multiplier
+    above 1, their state and whether they are favorites. Of those with a Multiplier,
+    `left` is what they have Remaining and `appearances` what they had at the start.
+    `stuck` are those not shown that this cycle failed to move. `late` are the cells
+    of those that failed just now, which are drawn only when nothing else is left;
+    `stuck_late` are in both."""
+    cells: Mapping[tuple[bool, str, bool], int]
+    left: int
+    appearances: int
+    stuck: int = 0
+    late: Mapping[tuple[bool, str, bool], int] = field(default_factory=dict)
+    stuck_late: int = 0
+
+    def count(self, *, multiplied: bool | None = None, state: str | None = None,
+              favorite: bool | None = None) -> int:
+        return sum(n for (has, at, marked), n in self.cells.items()
+                   if multiplied in (None, has) and state in (None, at)
+                   and favorite in (None, marked))
+
+    @property
+    def total(self) -> int:
+        return self.count()
+
+    @property
+    def unseen(self) -> int:
+        return self.count(state="not")
+
+    @property
+    def shown(self) -> int:
+        return self.total - self.unseen
+
+    @property
+    def available(self) -> int:
+        """Those with Remaining above 0."""
+        return self.total - self.count(state="used")
+
+    def others(self) -> Tally:
+        """Without the `late` ones."""
+        return Tally(Counter(self.cells) - Counter(self.late), 0, 0)
+
+    @property
+    def finished(self) -> bool:
+        """Whether the cycle is over. One that cannot be moved does not hold it
+        open: it would for ever, with nothing else left to draw."""
+        return self.total > 0 and self.unseen <= self.stuck
+
+    def resettable(self, *, ordinary: bool, multiplied: bool) -> int:
+        """How many `after_reset` changes."""
+        return sum(n for (has, at, _marked), n in self.cells.items()
+                   if at != "not" and (multiplied if has else ordinary))
+
+    def after_reset(self, *, ordinary: bool, multiplied: bool) -> Tally:
+        def reset(cells) -> Counter:
+            after = Counter()
+            for (has, at, marked), n in cells.items():
+                after[has, "not" if (multiplied if has else ordinary) else at, marked] += n
+            return after
+
+        after = replace(self, cells=reset(self.cells), late=reset(self.late),
+                        left=self.appearances if multiplied else self.left)
+        # Both are a new cycle, in which nothing has failed yet.
+        return replace(after, stuck=0, stuck_late=0) if ordinary and multiplied else after
+
+    def after_one(self, multiplier: int, remaining: int, favorite: bool) -> Tally:
+        """After the reset of one wallpaper, given as it is now."""
+        has = multiplier > 1
+        cells = Counter(self.cells)
+        cells[has, state_of(multiplier, remaining), favorite] -= 1
+        cells[has, "not", favorite] += 1
+        return replace(self, cells=cells,
+                       left=self.left + (multiplier - remaining if has else 0))
+
+
+def take_tally(keys, quotas: QuotaUsage, favorites: Favorites,
+               failed: Set[str] = frozenset(), late: Set[str] = frozenset()) -> Tally:
+    """`keys` are identities; `failed` and `late` as `Rotator._failures` has them."""
+    cells, last = Counter(), Counter()
+    left = appearances = stuck = stuck_late = 0
+    for key in keys:
+        multiplier, remaining = quotas.at(key)
+        state = state_of(multiplier, remaining)
+        # local, as is_local reads it, without a second identity()
+        cell = multiplier > 1, state, key in favorites.local
+        cells[cell] += 1
+        if key in late:
+            last[cell] += 1
+        if state == "not" and key in failed:
+            stuck += 1
+            stuck_late += key in late
+        if multiplier > 1:
+            left += remaining
+            appearances += multiplier
+    return Tally(cells, left, appearances, stuck, last, stuck_late)
+
+
 @dataclass(frozen=True)
 class Split:
-    """How one batch is made up. `favorites`, `multiplied` and `rest` add up to
-    `batch`; the first two are guaranteed minimums. `*_ready` count the
-    wallpapers with quota each share can draw from."""
+    """How one batch is made up, before it is drawn. `batch` is the fewest that
+    will come and `batch_most` the most. `favorites` is exact, `multiplied` the
+    fewest its share brings; with `rest` they add up to `batch`. `*_ready` count
+    the wallpapers each share can draw from."""
     batch: int
+    batch_most: int
     favorites: int
     multiplied: int
     rest: int
@@ -418,104 +525,142 @@ class Split:
     multiplied_asked: int
     favorites_ready: int
     multiplied_ready: int
-
-    @property
-    def multiplied_most(self) -> int:
-        """What `multiplied` can come to at most, whichever favorites are drawn."""
-        return min(self.multiplied_asked, self.batch - self.favorites, self.multiplied_ready)
-
-
-def split_batch(config: Config, *, available: int, favorites: int, multiplied: int,
-                both: int) -> Split:
-    """The split of a batch drawn from `available` wallpapers with quota, of
-    which `both` are favorites and have a Multiplier above 1: what is certain
-    before the draw, which may bring more with a Multiplier (see `_draw`)."""
-    batch = min(config.count, available)
-    asked = share_size(config.favorite_share, config.favorite_unit, batch)
-    also = share_size(config.multiplier_share, config.multiplier_unit, batch)
-    first = min(asked, favorites)
-    # Whichever favorites are drawn, this many with a Multiplier are left.
-    second = min(also, batch - first, multiplied - min(first, both))
-    return Split(batch, first, second, batch - first - second, asked, also,
-                 favorites, multiplied)
+    multiplied_most: int        # whichever favorites are drawn
+    new_cycle: bool             # the last one is over (Tally.finished): the run begins a new cycle
+    last: bool                  # certain to end the cycle: the next run begins a new one
+    short: bool                 # fewer than Folders per run can come
+    full: bool                  # the shares leave the rest no place
+    runs_left: int | None       # to the end of the cycle, at least; None: no telling
 
 
-def _pools(keys, quotas: QuotaUsage, favorites: Favorites, reset: bool):
-    """Of `keys` (identities): those that can be drawn, with the weight of each,
-    and which of them are favorites and which have a Multiplier above 1. A reset
-    gives everyone their Multiplier back."""
-    weights: dict[str, int] = {}
-    marked: list[str] = []
-    multiplied: list[str] = []
-    for key in keys:
-        multiplier, remaining = quotas.at(key)
-        weight = multiplier if reset else remaining
-        if not weight:
-            continue
-        weights[key] = weight
-        if key in favorites.local:          # is_local, without a second identity()
-            marked.append(key)
-        if multiplier > 1:
-            multiplied.append(key)
-    return weights, marked, multiplied
+def batch_span(least: int, most: int, count: Callable[[int], str]) -> str:
+    """A batch's size in words: `200`, or `90–95` where that depends on the draw."""
+    return count(least) if least == most else f"{count(least)}–{count(most)}"
 
 
-def _count_pools(weights: dict, marked: list, multiplied: list, favorites: Favorites) -> dict:
-    """What `split_batch` needs to know of the pools."""
-    return {"available": len(weights), "favorites": len(marked), "multiplied": len(multiplied),
-            "both": sum(key in favorites.local for key in multiplied)}
+def split_batch(config: Config, tally: Tally | None) -> Split:
+    """The next batch from the wallpapers in `tally`. None: they are not counted
+    yet, and it is the shares as asked."""
+    if tally is None:
+        plenty = Tally({(True, "not", False): config.count, (False, "not", True): config.count},
+                       0, 0)
+        return replace(_split(config, plenty, False), full=False, runs_left=None)
+    if tally.finished:
+        return _split(config, tally.after_reset(ordinary=True, multiplied=True), True)
+    return _split(config, tally, False)
 
 
-def _draw(weights: dict[str, int], marked: list[str], multiplied: list[str],
-          split: Split) -> tuple[list[str], Split]:
-    """Distinct keys, each share first, and the split as it was really drawn:
-    how many with a Multiplier are left is known only once the favorites are
-    drawn. Exponential races draw by weight without repeating a wallpaper."""
+def _split(config: Config, tally: Tally, new_cycle: bool) -> Split:
+    size = config.count
+    others = tally.others()         # the shares are made of these
+    asked = share_size(config.favorite_share, config.favorite_unit, size)
+    also = share_size(config.multiplier_share, config.multiplier_unit, size)
+    marked = others.count(favorite=True)
+    ready = others.count(multiplied=True) - others.count(multiplied=True, state="used")
+    first = min(asked, marked)
+    room = size - first
+
+    # The favorites' share takes those not shown first, then any of the others:
+    # used-up ones, which add to what has Remaining, and partly shown ones, which
+    # do not and are always ones with a Multiplier.
+    unseen = others.count(favorite=True, state="not")
+    partly = others.count(favorite=True, state="partly")
+    shown = max(0, first - unseen)
+    batch = min(size, tally.available + max(0, shown - partly))
+    everything = tally.available + min(shown, marked - unseen - partly)
+    batch_most = min(size, everything)
+    both = min(first, others.count(multiplied=True, state="not", favorite=True))
+    taken_most = both + min(shown, partly)
+    second = min(also, room, ready - taken_most)
+    second_most = min(also, batch_most - first, ready)
+    full = second_most >= room and tally.total > size
+
+    # The cycle ends when every one not shown is drawn: it is shown then, or stuck.
+    # The shares bring them first, so not all need a place in the rest. A late one
+    # that did not fail in this cycle is sure to come only when everything does.
+    by_shares = min(first, unseen) + min(
+        second_most, others.count(multiplied=True, state="not") - both)
+    late = tally.unseen - others.unseen - tally.stuck_late
+    certain = everything <= size or (
+        not late and others.unseen - by_shares <= room - second_most)
+    return Split(
+        batch, batch_most, first, second, batch - first - second, asked, also, marked, ready,
+        second_most, new_cycle=new_cycle,
+        last=not new_cycle and tally.unseen > tally.stuck and certain,
+        short=batch < size, full=full,
+        runs_left=None if full else max(1, math.ceil((tally.unseen - tally.stuck) / size)))
+
+
+def _draw(numbers: dict[str, tuple[int, int]], favorites: Favorites, split: Split,
+          size: int, late: Set[str] = frozenset()) -> tuple[list[str], Split]:
+    """Distinct keys of `numbers` (Multiplier and Remaining by identity) for a batch
+    of `size`, each share first, and the split as it was really drawn. The `late` ones
+    get the places nothing else can take, so none keeps out one that can move."""
     picked: list[str] = []
     taken: set[str] = set()
 
-    def race(pool, size: int) -> int:
-        drawn = nsmallest(size, (key for key in pool if key not in taken),
-                          key=lambda key: random.expovariate(weights[key]))
+    def take(pool, count: int, order) -> int:
+        drawn = nsmallest(count, (key for key in pool if key not in taken), key=order)
         picked.extend(drawn)
         taken.update(drawn)
         return len(drawn)
 
-    first = race(marked, split.favorites)
-    second = race(multiplied, min(split.multiplied_asked, split.batch - first))
-    rest = race(weights, split.batch - first - second)
+    def shown(key: str) -> bool:
+        multiplier, remaining = numbers[key]
+        return remaining < multiplier
+
+    def not_shown_first(key: str):
+        return shown(key), random.random()
+
+    left = [key for key, (_multiplier, remaining) in numbers.items()
+            if remaining and key not in late]
+    first = take((key for key in numbers if key in favorites.local and key not in late),
+                 split.favorites, not_shown_first)
+    second = take((key for key in left if numbers[key][0] > 1),
+                  min(split.multiplied_asked, size - first), not_shown_first)
+    places = size - first - second
+    finish = sum(key not in taken and not shown(key) for key in left) <= places
+    # An exponential race draws by weight without repeating a wallpaper.
+    rest = take(left, places, lambda key: (finish and shown(key),
+                                           random.expovariate(numbers[key][1])))
+    rest += take((key for key in late if key in numbers and numbers[key][1]),
+                 places - rest, not_shown_first)
     random.shuffle(picked)          # so a run stopped part-way is not all favorites
-    return picked, replace(split, multiplied=second, rest=rest)
+    return picked, replace(split, batch=len(picked), multiplied=second, rest=rest,
+                           short=len(picked) < size)
 
 
-def _share_lines(split: Split) -> list[str]:
+def _share_lines(split: Split, size: int) -> list[str]:
     """For the log: the split as drawn, and any share that came short."""
     out = [f"{split.favorites} favorites · {split.multiplied} with a Multiplier · "
            f"{split.rest} drawn from the rest"]
+
+    def came_short(words: str, gap: str) -> None:
+        # in a short batch there was nothing left to fill it with
+        out.append(words + ("." if split.short else f"; the ordinary draw fills the {gap}."))
+
     short = split.favorites_asked - split.favorites
     if short and not split.favorites:
-        out.append(f"No favorites with quota; the ordinary draw fills the {short}.")
+        came_short("No favorites in the reserve", f"{short}")
     elif short:
-        noun = "favorite has" if split.favorites == 1 else "favorites have"
-        out.append(f"Only {split.favorites} {noun} quota left; the ordinary draw fills "
-                   f"the other {short}.")
+        noun = "favorite" if split.favorites == 1 else "favorites"
+        came_short(f"Only {split.favorites} {noun} in the reserve", f"other {short}")
     drawn = split.multiplied
-    short = min(split.multiplied_asked, split.batch - split.favorites) - drawn
+    short = min(split.multiplied_asked, size - split.favorites) - drawn
     if not short:
         if drawn < split.multiplied_asked:
             out.append(f"With a Multiplier gets {drawn} of the {split.multiplied_asked} "
                        f"asked for: favorites are filled first.")
     elif not split.multiplied_ready:
-        out.append(f"No wallpapers with a Multiplier have quota left; the ordinary draw "
-                   f"fills the {short}.")
+        came_short("No wallpapers with a Multiplier have Remaining left", f"{short}")
     elif not drawn:
-        out.append(f"Every wallpaper with a Multiplier and quota is already drawn as a "
-                   f"favorite; the ordinary draw fills the {short}.")
+        came_short("Every wallpaper with a Multiplier and Remaining is already drawn as a "
+                   "favorite", f"{short}")
     else:
         noun = "has" if drawn == 1 else "have"
         besides = " besides the favorites" if drawn < split.multiplied_ready else ""
-        out.append(f"Only {drawn} with a Multiplier{besides} {noun} quota left; the "
-                   f"ordinary draw fills the other {short}.")
+        came_short(f"Only {drawn} with a Multiplier{besides} {noun} Remaining left",
+                   f"other {short}")
     return out
 
 
@@ -627,9 +772,8 @@ class Rotator:
         # did not do.
         protected_names = {identity(name) for name in protected}
         after_return = {identity(n) for n in in_reserve + returning} - protected_names
-        available_unique = sum(quotas.at(key)[1] > 0 for key in after_return)
-        will_reset = bool(after_return) and available_unique == 0
-        pools = _count_pools(*_pools(after_return, quotas, marks, will_reset), marks)
+        tally = take_tally(after_return, quotas, marks, *self._failures(quotas))
+        split = split_batch(self.config, tally)
         return {
             "in_dest": len(in_dest),
             "protected": len(protected),
@@ -638,13 +782,37 @@ class Rotator:
             "reserve_now": len(in_reserve),
             "projected_reserve": projected_reserve,
             "used": quotas.used_count,
-            "available_unique": max(available_unique, 0),
-            "will_reset": will_reset,
+            "available_unique": tally.available,
+            "will_reset": split.new_cycle,
             "count": self.config.count,
-            "pools": pools,         # with these, `split_batch` answers for other shares too
-            "split": split_batch(self.config, **pools),
+            "tally": tally,         # with it, `split_batch` answers for other shares too
+            "split": split,
             "favorites_problem": marks.problem,
         }
+
+    def _failures(self, quotas: QuotaUsage) -> tuple[set[str], set[str]]:
+        """The identities that failed to move: those of this cycle that no later run
+        moved; and, returns too, those of the newest run, with the runs just before it as
+        long as nothing was moved: else two could take turns, and nothing ever would."""
+        failed, late = set(), set()
+        # shortcut: only a failure straight after a move in is taken as one to return it.
+        # After a second one a reset can say wrongly that no new cycle begins. Nor does a
+        # Tally know which wallpapers failed, so after_one and after_reset are approximate
+        # after failed moves, until the next count; upgrade when the history keeps the step
+        # that failed.
+        there = set()       # what the run before moved in
+        for record in reversed(self.history.runs):      # oldest first
+            if record.id not in quotas.counted_runs:
+                continue
+            now = {identity(name) for name in record.failed}
+            moved = {identity(name) for name in record.moved}
+            failed = (failed | now - there) - moved
+            there = moved
+        for record in self.history.runs:
+            late |= {identity(name) for name in record.failed}
+            if record.moved:
+                break
+        return failed, late
 
     def run(self, progress: ProgressCallback = _noop,
             cancelled: CancelCheck = _never_cancel, *,
@@ -676,6 +844,7 @@ class Rotator:
         )
         self.record = record
         try:
+            self.multipliers.settle(self.history.runs)
             Path(self.config.duplicates).mkdir(parents=True, exist_ok=True)
             step_to("return")
             if not self._return_phase(record, progress, cancelled):
@@ -792,30 +961,38 @@ class Rotator:
         quotas, marks = self._quota_usage, self._marks
         current = list_subfolders(dst)
         protected = {identity(name) for name in current if is_protected(name)}
+        held = {identity(name) for name in current} - protected     # could not be returned
         candidates = {key: name for name in all_folders
-                      if (key := identity(name)) not in protected}
-        eligible = set(candidates) | {identity(name) for name in current
-                                     if not is_protected(name)}
-        weights, marked, multiplied = _pools(candidates, quotas, marks, reset=False)
+                      if (key := identity(name)) not in protected and key not in held}
+        numbers = {key: quotas.at(key) for key in candidates}
+        failed, late = self._failures(quotas)
+        tally = take_tally(candidates, quotas, marks, failed, late)
         progress(ProgressEvent("select",
-            f"Reserve: {len(all_folders)} | wallpapers with quota: {len(weights)}"))
+            f"Reserve: {len(all_folders)} | wallpapers with Remaining: {tally.available}"))
 
-        reset = bool(eligible) and not any(quotas.at(key)[1] for key in eligible)
+        # One that is held may not be shown yet either.
+        everyone = take_tally(candidates.keys() | held, quotas, marks, failed, late)
+        reset = bool(candidates) and (everyone.finished or not tally.available)
         if reset:
-            progress(ProgressEvent("select",
-                "All wallpaper quotas are exhausted. Starting a new cycle."))
+            which = " that could be moved" if everyone.stuck else ""
+            progress(ProgressEvent(
+                "select", f"Every wallpaper{which} has been shown. A new cycle begins."))
             record.history_reset = True
-            weights, marked, multiplied = _pools(candidates, quotas, marks, reset=True)
+            numbers = {key: (multiplier, multiplier) for key, (multiplier, _) in numbers.items()}
+            tally = tally.after_reset(ordinary=True, multiplied=True)
 
         if marks.problem:
             progress(ProgressEvent("select",
                 f"Favorites could not be read, so none are reserved: {marks.problem}",
                 level="WARN"))
-        split = split_batch(self.config, **_count_pools(weights, marked, multiplied, marks))
-        pick, split = _draw(weights, marked, multiplied, split)
-        for message in _share_lines(split):     # a shortage is news, not a problem
-            progress(ProgressEvent("select", message))
+        size = self.config.count
+        pick, split = _draw(numbers, marks, _split(self.config, tally, reset), size, late)
         total = len(pick)
+        for message in _share_lines(split, size):     # a shortage is news, not a problem
+            progress(ProgressEvent("select", message))
+        if split.last:
+            progress(ProgressEvent("select", f"The last batch of this cycle: {total} "
+                                             f"wallpaper{'' if total == 1 else 's'}."))
         progress(ProgressEvent("select", f"Selected {total} folders.", 0, total))
         progress(ProgressEvent("move", f"Moving {total} folders into myprojects...",
                                0, total, kind="step"))
@@ -880,6 +1057,7 @@ class Rotator:
         problem = self.validate()
         if problem:
             raise ValueError(problem)
+        self.multipliers.settle(self.history.runs)
         step_to = on_step or (lambda _key: None)
         returning, moving, unknown = self.split_failures(record, returned_failed,
                                                          moved_failed)
@@ -1015,8 +1193,9 @@ class Rotator:
                                        "nothing to retry.", i, total, level="WARN", kind="skip"))
                 continue
             retried_here = sum(identity(moved) == identity(name) for moved in result.moved)
-            if self._quota_usage.remaining(name) <= retried_here:
-                progress(ProgressEvent("move", f"SKIP: {name} has no remaining quota.",
+            if (self._quota_usage.remaining(name) <= retried_here
+                    and not self._marks.is_local(name)):    # their share draws used-up ones too
+                progress(ProgressEvent("move", f"SKIP: {name} has no Remaining left.",
                                        i, total, level="WARN", kind="fail"))
                 continue
             try:

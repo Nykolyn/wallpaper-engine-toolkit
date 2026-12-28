@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from ... import theme
 from ...engines.creator import WE_TAGS, clean_tags
 from . import icons
-from .base import Caster, Interactive, elevation_margins, follow, label
+from .base import Caster, Interactive, PopupBox, follow, label
 from .buttons import GhostButton
 from .inputs import TextInput
 from .selection import SegmentedControl
@@ -433,22 +433,14 @@ class _Rule(QWidget):
         QPainter(self).fillRect(self.rect(), theme.color("border.hairline"))
 
 
-class TagPopup(Caster, QWidget):
-    """A TagSelect's open state: the hint, the grid and the footer, on
-    surface.popup over elev.3. A window of its own, or with `embedded=True`
-    an ordinary child (how the kit preview shows it open)."""
+class TagPopup(PopupBox):
+    """A TagSelect's open state: the hint, the grid and the footer."""
 
     def __init__(self, select: TagSelect, *, embedded: bool = False,
                  parent: QWidget | None = None):
-        flags = (Qt.Widget if embedded
-                 else Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-        QWidget.__init__(self, parent if embedded else select, flags)
+        super().__init__(select, embedded=embedded, parent=parent)
         self.select = select
-        self._embedded = embedded
         self._editing_other = False
-        if not embedded:
-            self.setAttribute(Qt.WA_TranslucentBackground)
-            self.setAttribute(Qt.WA_NoMouseReplay)
         column = QVBoxLayout(self)
         m = self._window_margins()
         pad_v, pad_h = theme.TAG_POPUP_PAD
@@ -510,16 +502,6 @@ class TagPopup(Caster, QWidget):
         finally:
             self._editing_other = False
 
-    def _window_margins(self) -> QMargins:
-        if self._embedded:
-            return QMargins()
-        left, top, right, bottom = theme.shadow_reach("elev.3")
-        return QMargins(left, top, right, bottom)
-
-    def box(self) -> QRectF:
-        m = self._window_margins()
-        return QRectF(self.rect()).adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-
     def open_for(self, select: TagSelect) -> None:
         """Under the field, its left edge on the field's, or above it when the
         screen ends first."""
@@ -552,24 +534,3 @@ class TagPopup(Caster, QWidget):
         super().hideEvent(event)
         if not self._embedded:
             self.select.state_changed()
-
-    def outside_margins(self) -> QMargins:
-        return elevation_margins("elev.3") if self._embedded else QMargins()
-
-    def paint_outside(self, painter: QPainter) -> None:
-        theme.paint_shadow(painter, QRectF(self.rect()), "elev.3", theme.R_ROW)
-
-    def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
-        follow(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        box = self.box()
-        if not self._embedded:
-            theme.paint_shadow(painter, box, "elev.3", theme.R_ROW)
-        path = QPainterPath()
-        path.addRoundedRect(box, theme.R_ROW, theme.R_ROW)
-        painter.fillPath(path, theme.color("surface.popup"))
-        theme.paint_sheen(painter, box, theme.R_ROW, "elev.3")
-        painter.setPen(QPen(theme.color("border.control"), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), theme.R_ROW - 0.5, theme.R_ROW - 0.5)

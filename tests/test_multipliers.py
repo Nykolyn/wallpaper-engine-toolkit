@@ -1,4 +1,4 @@
-"""Quota persistence, weighted rotations, small tails and successful retry debits."""
+"""Multiplier persistence, weighted rotations, new cycles and successful retry debits."""
 from __future__ import annotations
 
 import json
@@ -64,19 +64,18 @@ def race(weight):
     return 1 / weight
 
 
+cfg.multiplier_share = 0                            # everything by the ordinary draw
 with patch.object(core.random, "expovariate", race):
     first = core.Rotator(cfg, history).run()
 assert set(first.moved) == {"a", "b"} and len(first.moved) == 2
 assert sorted(rates) == [1, 2]                      # weight is remaining, not the configured 3
 assert not first.history_reset
 assert store.usage(history.runs).remaining("a") == 1
+assert core.Rotator(cfg, history).preview()["will_reset"]       # both were shown
 second = core.Rotator(cfg, history).run()
-assert second.moved == ["a"] and not second.history_reset
-assert core.Rotator(cfg, history).preview()["will_reset"]
-third = core.Rotator(cfg, history).run()
-assert set(third.moved) == {"a", "b"} and third.history_reset
-assert store.usage(history.runs).remaining("a") == 2
-assert set(asdict(third)) == {"id", "timestamp", "moved", "duplicates", "returned",
+assert set(second.moved) == {"a", "b"} and second.history_reset
+assert store.usage(history.runs).remaining("a") == 2            # the one it had left is dropped
+assert set(asdict(second)) == {"id", "timestamp", "moved", "duplicates", "returned",
                               "failed", "history_reset"}
 
 cfg, history, store = world("active-edit", reserve=("b",), current=("a",),
@@ -92,12 +91,13 @@ current = core.Rotator(cfg, history).run(change_during_return)
 assert current.moved == ["b"]                      # running selection kept its original snapshot
 store.reload()
 assert store.usage(history.runs).remaining("a") == 19
-assert core.Rotator(cfg, history).run().moved == ["a"]
-assert store.usage(history.runs).remaining("a") == 18
+after = core.Rotator(cfg, history).run()
+assert set(after.moved) == {"a", "b"} and after.history_reset
+assert store.usage(history.runs).remaining("a") == 19
 store.set_multiplier("a", 1)
 assert store.usage(history.runs).remaining("a") == 0
 store.set_multiplier("a", 5)
-assert store.usage(history.runs).remaining("a") == 3
+assert store.usage(history.runs).remaining("a") == 4
 
 cfg, history, store = world("failed-move", reserve=("a", "b", "c"))
 real_move = shutil.move
@@ -223,4 +223,4 @@ with patch.object(rc, "_write_atomically", side_effect=PermissionError("read-onl
 assert store.multiplier("a") == 2
 
 shutil.rmtree(TMP)
-print("PASS multiplier persistence, quotas, tail cycles, weighted uniqueness and retries")
+print("PASS multiplier persistence, cycles, weighted uniqueness and retries")

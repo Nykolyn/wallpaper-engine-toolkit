@@ -38,7 +38,7 @@ still beside the word "working".
 | Page | What it is for | Reach for it when |
 |---|---|---|
 | [Overview](overview.md) | The loop at a glance: the reserve, what is in rotation, the playlist's count and what is new since the last review; what each tool is doing; recent activity; the monitors and the newest log lines. | You open the window. |
-| [Rotator](rotator.md) | Selects distinct wallpapers by remaining multiplier quota, moves them between a reserve and `myprojects`, and rebuilds the playlist. Each batch keeps a share for your favorites and for those with a Multiplier. | Your library is far larger than one playlist, and you cycle through it. |
+| [Rotator](rotator.md) | Moves a batch of wallpapers at a time between a reserve and `myprojects`, each once per cycle or as often as its Multiplier says, and rebuilds the playlist. Shows how far the cycle is, and can start it over. Each batch keeps a share for your favorites and for those with a Multiplier. | Your library is far larger than one playlist, and you cycle through it. |
 | [Tracker](tracker.md) | Reports how far Wallpaper Engine has got through the active playlist, and shows and changes which wallpapers are favorites. | You want to know when the playlist is finished, so the next rotation is due. |
 | [Review](review.md) | Groups the week's new wallpapers by author, and says what each has published since you last looked. | You triage new wallpapers weekly and care who made them. |
 | [Cleaner](cleaner.md) | Finds downloaded Workshop wallpapers whose Steam records are unavailable, with a count beside the menu entry; and subscribed wallpapers in no playlist. | You want to inspect them, keep them in the reserve or unsubscribe and recycle them — or drop the new wallpapers you did not keep. |

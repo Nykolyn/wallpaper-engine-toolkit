@@ -677,7 +677,8 @@ class ReserveTests(unittest.TestCase):
                 copy.assert_not_called()
             job.finish("clean", "Done")
         job = svc.jobs.start("reserve", "Copying")
-        rotator = SimpleNamespace(state="idle", _starting=False, _services=svc)
+        rotator = SimpleNamespace(state="idle", _starting=False, _services=svc,
+                                  multiplier_edits=SimpleNamespace(resetting=False))
         cleaner = SimpleNamespace(services=svc, window=lambda: SimpleNamespace(pages={}))
         settings = SimpleNamespace(_services=svc)
         self.assertTrue(RotatorPage._busy(rotator))

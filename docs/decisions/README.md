@@ -52,7 +52,7 @@ edited in place, with the pull request added to `source`.
 | 2026-09-23 | [The redesign and its gate answers](2026-09-23-redesign-gates.md) | ui |
 | 2026-09-26 | [Data lives outside the program folder and is never lost quietly](2026-09-26-data-outside-program-folder.md) | data |
 | 2026-10-10 | [One installer, and it keeps the data](2026-10-10-installer.md) | release, data |
-| 2026-10-12 | [Multiplier quotas replace physical copies](2026-10-12-multiplier-quotas.md) | rotator |
+| 2026-10-12 | [Multiplier quotas replace physical copies](2026-10-12-multiplier-quotas.md) (superseded) | rotator |
 | 2026-10-23 | [Releases are made by hand](2026-10-23-manual-releases.md) | release |
 | 2026-11-08 | [Restore a pass Wallpaper Engine threw away](2026-11-08-pass-restore.md) | engine, tracker |
 | 2026-11-20 | [Player controls act on the click](2026-11-20-player-controls.md) | tracker |
@@ -66,9 +66,11 @@ edited in place, with the pull request added to `source`.
 | 2026-12-20 | [Saved timers from before the boot are removed at logon](2026-12-20-stale-saved-timers.md) | engine, tracker |
 | 2026-12-23 | [The favorite's heart keeps 3:1 on every ground, over the mock-up's exact tones](2026-12-23-heart-contrast.md) | ui |
 | 2026-12-23 | [A Workshop wallpaper's favorite is Steam's; every copy has its own](2026-12-23-favorites-steam-and-local.md) | data, steam, rotator |
-| 2026-12-23 | [A batch keeps guaranteed shares for favorites and for a Multiplier above 1](2026-12-23-batch-shares.md) | rotator |
+| 2026-12-23 | [A batch keeps guaranteed shares for favorites and for a Multiplier above 1](2026-12-23-batch-shares.md) (superseded) | rotator |
 | 2026-12-23 | [The desktop widget's glass is lit, and its light moves while the wallpaper plays](2026-12-23-living-widget-glass.md) (superseded) | ui |
 | 2026-12-24 | [The desktop widget's glass is plain and stands still; only the heart shows a favorite](2026-12-24-still-widget-glass.md) | ui |
+| 2026-12-28 | [A cycle shows every wallpaper once, draws what was not shown first, and can be started over](2026-12-28-rotation-cycle.md) | rotator, ui |
+| 2026-12-28 | [A number field without arrows is styled, never `NoButtons`](2026-12-28-numbers-without-arrows.md) | ui |
 
 Longer design write-ups that led to some of these are in
 [`superpowers/specs`](../superpowers/specs/) and their build plans in

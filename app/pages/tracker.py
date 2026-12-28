@@ -1639,10 +1639,11 @@ class TrackerPage(Page):
     def _quota_updated(self, usage) -> None:
         if self._fixture is not None:
             return
+        same = usage is not None and usage is self.model.quota      # only `pending` changed
         self.model.quota = usage
         self.model.quota_ready = self.multiplier_edits.ready
         self.model.multiplier_pending = self.multiplier_edits.pending
-        if self.model.sorted_within() in (MULTIPLIER, REMAINING):
+        if not same and self.model.sorted_within() in (MULTIPLIER, REMAINING):
             self._resort()
         else:
             self._repaint()

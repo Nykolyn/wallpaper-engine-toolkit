@@ -356,7 +356,7 @@ check("with the folders unset, the tables list nothing and say why",
       and page.summary.items() == ["The reserve folder is not set"])
 check("the next run says what is missing, and cannot start",
       page.texts()["next"]["problem"] == "The reserve folder is not set."
-      and not page.plan.start.isEnabled())
+      and not page.next_run.start.isEnabled())
 
 page.messages.clear()
 page.open_duplicates()

@@ -700,6 +700,8 @@ class ButtonSize:
 
 
 BUTTON: dict[str, ButtonSize] = {
+    # a filter in the line over a table (TableSummary)
+    "xs": ButtonSize(24, 7, "type.monoSm", 14, 6),
     # inline actions in a card header ("Open log"): padding 6/10 around 11 px
     "sm": ButtonSize(26, 9, "type.label", 13, 6),
     # the default: padding 7/13 around 11.5 px
@@ -833,6 +835,15 @@ TABLE_DISC = 18          # a DiscCell's disc
 TABLE_SPINNER = 14       # a BusyCell's ring
 TABLE_BUTTONS_GAP = 4    # between a ButtonsCell's glyph buttons
 DISC_GLYPH = 0.6         # a disc's glyph, as a share of the disc
+TABLE_STATES = (5, 7)    # a TableSummary with filters: above and below them, between them
+
+STATE_MARK = 14          # how far a wallpaper is through the cycle: a ring, or a disc
+STATE_RING = (10.6, 1.2)        # its ring: diameter, stroke
+STATE_ARC = (10, 3)             # the part of it that has been drawn
+STATE_STEPS = 24         # the arc's lengths: a picture each, however many shares there are
+STATE_DASHES = 8         # the ring of one not known
+STATE_CHECK = (((4.2, 7.2), (6.2, 9.2), (9.8, 5.1)), 1.6)       # its points, stroke
+STATE_GAP = 8            # the mark to the words, the words to the button
 
 MARK = 28                # the favorite heart's square, all of it clickable
 MARK_GAP = (5, 3)        # the preview to the mark, the mark to the words
@@ -852,6 +863,7 @@ MARK_WASH_IN_EDGED = 24
 MARK_FRONT = 80          # px over which the light's front fades while it spreads
 
 SPLIT_GAP = 7            # the split of a batch: between its bar and its rows
+SPLIT_GAP_LOW = 5        # in a low window
 SPLIT_BAR = 28           # the bar with its edges, which are taller than it
 SPLIT_TRACK = 20
 SPLIT_GRIP = 6           # an edge's width, and while it is held or has the keyboard
@@ -913,6 +925,7 @@ STEP_DOT = 15
 STEP_GAP = 10            # dot to title
 STEP_LINK_GAP = 3        # dot to the connector under it
 STEP_PAD = 9             # below a step's caption, before the next
+STEP_PAD_LINE = 6        # below one without a caption
 STEP_TICK = (9, 8)       # the ✓ in a done dot, the × in a failed one
 
 ACTIVITY_PAD = (8, 10)
@@ -1087,13 +1100,24 @@ TABLE_PROGRESS_SWEEP = .35
 
 # -- the Rotator (RotatorIdle, RotatorRunning, RotatorDone, RotatorProblems)
 ROTATOR_SIDE = 330            # the left column: the next run, the run under way, its result
-ROTATOR_PANEL_GAP = 11        # a left panel's parts
-ROTATOR_FIELDS_GAP = 7        # FOLDERS: its overline and the two fields
-ROTATOR_STEPS_MIN = 40        # What a run does, scrolling, in a window too short for all of it
-RUN_PANEL_GAP = 12            # the run and result panels' parts
+ROTATOR_PANEL_GAP = 9         # a left panel's parts
+ROTATOR_STEPS_MIN = 40        # what scrolls in a left panel, in a window too short for all of it
+ROTATOR_LOW = 730             # a page lower than this does with less: PANEL_GAP_LOW, no steps
+ROTATOR_PANEL_GAP_LOW = 5
+CYCLE_HERO_GAP = 13           # This cycle: the ring to the numbers
+CYCLE_ROW_GAP = 4             # its table's rows
+CYCLE_MARK = 10               # the states' marks over the table
+CYCLE_SKELETON = (34, 90, 8)  # a number being counted: its width, the favorites', its height
+RESET_GROUP_PAD = (9, 12)     # the question before a reset, a group: vertical, horizontal
+RESET_GROUP_GAP = (3, 11)     # its two lines, its columns
+RESET_BAR = (108, 12)         # its bar by state
+RESET_BAR_PART = (4, 2, 5)    # a part of it: the least width, the gap, the ends' radius
+RESET_HATCH = (7, 2)          # partly shown: line to line across, stroke
+RESET_COUNT = 74              # the numbers' columns, there and under Now and After
+ROW_RESET_WIDTH = 292         # one wallpaper's: beside its row
+ROW_RESET_PAD = (12, 13)
+RUN_PANEL_GAP = 8             # the result panel's parts
 RUN_HEAD_GAP = 9              # the pulse or the disc to the panel's title
-RUN_FIGURE_GAP = 14           # the ring to the count beside it
-RUN_COUNT_GAP = 6             # the count to "≈6 min left" under it
 RUN_DISC = 22                 # the result panel's tick, warning or stop, in a circle
 RUN_DISC_ICON = 13
 RUN_FACT_ICON = 13            # the lock before "2 [protected] folders stay"
@@ -1101,6 +1125,7 @@ ROTATOR_FILTER = 184          # the filter over the tables (as the Tracker's)
 # the reserve's fixed columns (the design's grid, LAST USED wider so its title
 # fits on one line, and "3 Jul 2025" too); the folder's takes the rest
 ROTATOR_COLUMNS = {"author": 80, "type": 44, "size": 56, "used": 70,
+                   "multiplier": 78, "remaining": 130,
                    # a row's Delete, as the Tracker's glyph buttons
                    "actions": 2 * ICON_BUTTON["sm"][0] + TABLE_BUTTONS_GAP}
 # the history's (RUN · STARTED · TOOK · MOVED · RETURNED · DUPES); RESULT takes the rest
@@ -1302,7 +1327,6 @@ QAbstractSpinBox {
     $(font:type.mono)
     font-size: 9pt;
 }
-QAbstractSpinBox[bare="true"] { padding: 5px 2px; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border;
     width: 20px;
@@ -1338,6 +1362,16 @@ QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {
 }
 QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {
     image: url("$(img:chevD/text.disabled/2)");
+}
+
+/* A number without arrows. Not Qt's NoButtons: under a stylesheet, Qt 6.12 then
+   leaves the digits 1 px. */
+QAbstractSpinBox[bare="true"] { padding: 5px 2px; }
+QAbstractSpinBox[bare="true"]::up-button, QAbstractSpinBox[bare="true"]::down-button {
+    width: 0; border: none;
+}
+QAbstractSpinBox[bare="true"]::up-arrow, QAbstractSpinBox[bare="true"]::down-arrow {
+    image: none; width: 0; height: 0;
 }
 
 /* The popup opens below the box as a list, as the design's Dropdown does,

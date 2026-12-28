@@ -1336,7 +1336,7 @@ for owner, name in GUARDED:
 try:
     accepted = tracker_in_window.model.setData(edit_index, 20)
     updated = wait_for(lambda: tracker_in_window.model.cell(quota_row, REMAINING) == "19"
-                       and rotator_in_window.models["current"].cell("w_quota", LIBRARY_REMAINING) == "19")
+                       and rotator_in_window.models["current"].cell("w_quota", LIBRARY_REMAINING).meta == "19 left")
 finally:
     unguard()
 check("editing an active row to 20 preserves its used appearance and updates both tables",
@@ -1364,7 +1364,20 @@ if live_editor is not None:
     live_editor.choose(live_editor.findData(10))
 check("choosing a Dropdown item persists it and recomputes Remaining", wait_for(
     lambda: tracker_in_window.model.cell(quota_row, REMAINING) == "9"
-    and rotator_in_window.models["current"].cell("w_quota", LIBRARY_REMAINING) == "9"))
+    and rotator_in_window.models["current"].cell("w_quota", LIBRARY_REMAINING).meta == "9 left"))
+refreshed = []
+window_services.snapshot.refresh = refreshed.append
+rotator_in_window._reset("Harbour Lights reset: 9 left → 10.", names=["w_quota"])
+check("a reset on the Rotator page reaches the Tracker, and the counts Overview and the tray have", wait_for(
+    lambda: tracker_in_window.model.cell(quota_row, REMAINING) == "10")
+    and rotator_in_window.models["current"].cell("w_quota", LIBRARY_REMAINING).meta == "10 left"
+    and refreshed == [["reserve"]])
+del window_services.snapshot.refresh
+store._data.pop("resets")           # as it was, for what follows
+store._save()
+tracker_in_window.refresh_multipliers()
+rotator_in_window.refresh_multipliers()
+wait_for(lambda: tracker_in_window.model.cell(quota_row, REMAINING) == "9")
 real_set_multiplier = store.set_multiplier
 
 

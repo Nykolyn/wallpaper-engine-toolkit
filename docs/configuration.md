@@ -26,7 +26,7 @@ data/
 ├── data-folder.json        marks this as the data folder, and says where it was moved from
 ├── suite.json              Creator, Review and Tracker settings
 ├── config.json             the Rotator's settings
-├── multipliers.json        Persistent multipliers and cycle baseline
+├── multipliers.json        the Multipliers, where the Rotator's cycle began, and its resets
 ├── favorites.sqlite        favorites of local copies, Steam's favorites as last read
 ├── history.json            one record per rotation run
 ├── history_backup/         the history as it was after each of the last 30 saves
@@ -256,8 +256,8 @@ have.
 | | Why |
 |---|---|
 | `data/tracker.json` | the only record of what has been shown |
-| `data/history.json` and `data/history_backup/` | successful selections used to derive remaining quotas, and the dates of playlist cycles; it cannot be rebuilt. The snapshots are made for you — see [the Rotator](rotator.md#the-history-is-not-lost-quietly). |
-| `data/multipliers.json` | permanent multipliers, an optional cycle baseline and historical retry quota entries; restore it together with its rotation history |
+| `data/history.json` and `data/history_backup/` | what the Rotator's cycle has shown, and the dates of playlist cycles; it cannot be rebuilt. The snapshots are made for you — see [the Rotator](rotator.md#the-history-is-not-lost-quietly). |
+| `data/multipliers.json` | the Multipliers you set, where the cycle began and what was reset in it; restore it together with `history.json` |
 | `data/favorites.sqlite` | the favorites of local copies, and the marks of items Steam no longer has; nowhere else |
 | `data/authors.sqlite` and `data/authors_backup/` | every author you have visited, and when — years of review, and nowhere else. The backups are made for you; **Second copy of the authors backups** in Review settings puts them on another disk as well. See [Backups](authors-database.md#backups). |
 | `data/suite.json`, `data/config.json` | your settings; small, easily lost |

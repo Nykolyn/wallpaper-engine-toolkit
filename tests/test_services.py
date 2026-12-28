@@ -634,7 +634,7 @@ check("Rotator.preview ran on a worker thread, not the GUI thread",
       and len(calls) == 1)
 reserve_now = snap.get(snapshot.RESERVE)
 check("RESERVE: folders, never used, the reset warning and the batch",
-      reserve_now.value == snapshot.ReserveCounts(5, 4, False, 3, str(reserve)))
+      reserve_now.value == snapshot.ReserveCounts(5, 4, False, 3, 3, 3, str(reserve)))
 check("ROTATION: myprojects without the protected ones, and today's moves",
       snap.get(snapshot.ROTATION).value == snapshot.RotationCounts(2, 1, 2, str(myprojects)))
 last = snap.get(snapshot.LAST_RUN).value

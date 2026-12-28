@@ -32,8 +32,9 @@ app = QApplication(sys.argv)
 
 from app import animations, theme                                      # noqa: E402
 from app.engines.rotator.config import Config                          # noqa: E402
-from app.engines.rotator.core import split_batch                       # noqa: E402
+from app.engines.rotator.core import Tally, split_batch                       # noqa: E402
 from app.ui.kit import BatchSplit                                      # noqa: E402
+from tallies import tally_of                                           # noqa: E402
 
 theme.apply(app)
 animations.ENABLED = True
@@ -78,7 +79,7 @@ class Owner(QWidget):
         for name, value in settings.items():
             setattr(self.config, name, value)
         self.pools.update(pools or {})
-        self.panel.set_split(split_batch(self.config, **self.pools), self.config)
+        self.panel.set_split(split_batch(self.config, tally_of(**self.pools)), self.config)
 
     def row(self, which: str) -> tuple[str, str]:
         return self.panel.outcome(which), self.panel.caption(which)
@@ -103,8 +104,8 @@ NB = "\u00a0"
 print("-- what it shows --")
 one = Owner()
 panel = one.panel
-check("10 % and 10 % of 200", one.row(FAV) == ("= 20", f"4{NB}765 with quota")
-      and one.row(MULT) == ("= 20", "295 with quota") and panel.bar.words() == "160 from the rest")
+check("10 % and 10 % of 200", one.row(FAV) == ("= 20", "")
+      and one.row(MULT) == ("= 20", "") and panel.bar.words() == "160 from the rest")
 check("nothing is said by showing it", one.said == [])
 check("the edges stand at 10 % and 90 %", panel.bar.edges() == (0.1, 0.9))
 one.put(count=50)
@@ -120,24 +121,36 @@ one.put(multiplier_share=100)
 check("100 % and 100 %", one.row(FAV)[0] == "= 200" and one.row(MULT)[0] == "= 0")
 one.put(favorite_share=0, multiplier_share=0)
 check("0 and 0 reserve nothing, and are no warning",
-      one.row(FAV) == ("= 0", f"4{NB}765 with quota") and one.row(MULT)[0] == "= 0"
+      one.row(FAV) == ("= 0", "") and one.row(MULT)[0] == "= 0"
       and not panel.warns(FAV) and not panel.warns(MULT)
       and panel.bar.words() == "200 from the rest" and panel.field(FAV).text() == "0")
 one.put({"favorites": 12, "multiplied": 0}, favorite_share=10, multiplier_share=10)
-check("too few to fill a share", one.row(FAV) == ("= 12", "only 12 left") and panel.warns(FAV)
-      and one.row(MULT) == ("= 0", "none with quota") and panel.warns(MULT))
+check("too few to fill a share", one.row(FAV) == ("= 12", "only 12 in reserve") and panel.warns(FAV)
+      and one.row(MULT) == ("= 0", "no Remaining left") and panel.warns(MULT))
 one.put({"favorites": 10, "multiplied": 22, "both": 10}, favorite_share=5)
 check("a Multiplier share that depends on which favorites are drawn is a floor, not \"only\"",
-      one.row(MULT) == ("≥ 12", "22 with quota") and not panel.warns(MULT)
+      one.row(MULT) == ("≥ 12", "") and not panel.warns(MULT)
       and panel.bar.words() == "up to 178 from the rest")
-one.put({"available": 1, "favorites": 1, "multiplied": 1, "both": 0}, count=1, favorite_share=10)
+one.put({"available": 1, "favorites": 1, "multiplied": 1, "both": 1}, count=1, favorite_share=10)
 check("a batch of 1", one.row(FAV)[0] == "= 1" and one.row(MULT) == ("= 0", "no room left"))
-one.put(POOLS, count=200)
-panel.set_split(split_batch(one.config, **one.pools), one.config, counted=False)
+one.put({"available": 30, "favorites": 9, "multiplied": 4, "both": 0}, count=200)
+check("a short batch: the shares are of the 200 asked for, not of the 30 there are",
+      one.row(FAV) == ("= 9", "only 9 in reserve") and one.row(MULT) == ("= 4", "only 4 left")
+      and panel.bar.words() == "17 from the rest" and panel.bar.edges()[0] == 0.1)
+short = Tally({(False, "not", False): 50, (False, "not", True): 10, (True, "not", True): 5,
+               (True, "partly", False): 20, (True, "partly", True): 5, (False, "used", True): 4000}, 0, 0)
+one.panel.set_split(split_batch(one.config, short), one.config)
+check(f"a short batch whose size depends on the draw is a range ({panel.bar.words()})",
+      panel.bar.words() == "50–55 from the rest")
+one.reset()
+panel._turn(FAV, "number")
+check("and turned into a number, 10 % is 20 of them", one.said == [(FAV, 20, "number")])
+one.put(POOLS, count=200, favorite_share=10, favorite_unit="percent")
+panel.set_split(split_batch(one.config, tally_of(**one.pools)), one.config, counted=False)
 check("before the folders are counted, the shares as asked and no counts",
-      one.row(FAV) == ("= 20", "") and one.row(MULT) == ("= 20", ""))
-panel.set_split(split_batch(one.config, **{**POOLS, "favorites": 0}), one.config, problem=True)
-check("favorites that cannot be read are not \"none with quota\"",
+      one.row(FAV) == ("= 20", "") and one.row(MULT) == ("= 20", "") and panel.bar.words() == "")
+panel.set_split(split_batch(one.config, tally_of(**{**POOLS, "favorites": 0})), one.config, problem=True)
+check("favorites that cannot be read are not \"none in reserve\"",
       one.row(FAV) == ("= 0", "cannot be read") and panel.warns(FAV))
 one.put()
 
@@ -362,7 +375,7 @@ inside = BatchSplit()
 column = QVBoxLayout(question)
 column.addWidget(inside)
 column.addWidget(go)
-inside.set_split(split_batch(one.config, **POOLS), one.config)
+inside.set_split(split_batch(one.config, tally_of(**POOLS)), one.config)
 question.show()
 for widget in (inside.field(FAV), inside.unit(FAV), inside.edge(FAV)):
     widget.setFocus()
@@ -448,6 +461,12 @@ field = big.panel.field(FAV)
 check("a batch of 100 000 fits its field and the panel",
       field.fontMetrics().horizontalAdvance(field.text()) + 10 <= field.width()
       and big.panel.minimumSizeHint().width() <= 302)
+# The part that draws the digits, not only the box: Qt 6.12 made it 1 px wide.
+small = Owner(favorite_unit="number", favorite_share=5, multiplier_unit="number", multiplier_share=5)
+check("the digits have room inside the field, and it has no arrows",
+      all(f.lineEdit().width() >= f.fontMetrics().horizontalAdvance(f.text()) + 4
+          and f.lineEdit().geometry().center().x() in range(f.width() // 2 - 2, f.width() // 2 + 3)
+          for f in (big.panel.field(FAV), small.panel.field(FAV), small.panel.field(MULT))))
 
 print(f"\n{'PASSED' if all(results) else 'FAILED'} {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

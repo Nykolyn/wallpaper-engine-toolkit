@@ -8,7 +8,9 @@ What must hold: every state has a shape of its own, colour aside; a press on
 the heart is a press on the heart and never on the row; adding and removing
 play for a moment, over the mark's cell alone, on a timer that then stops, and
 not at all with motion off; sorting by the mark keeps the order the rows had
-and gives way to a column's title.
+and gives way to a column's title. And the other mark of a row, how far a
+wallpaper is through the cycle (`state_pixmap`): a shape for each state too,
+and few pictures for the many shares.
 """
 from __future__ import annotations
 
@@ -656,6 +658,54 @@ class Plain(Rows):
 unmarked = ThumbGrid(0)
 unmarked.setModel(Plain(COLUMNS, rows("on")))
 check("a grid without marks has none to click", unmarked.mark_box(0) is None)
+
+print("-- a state of the cycle --")
+
+
+def grey(state: str, share: float, dpr: float, under: str | None = None) -> bytes:
+    """The mark on a panel's row, in greys: what is left of it without colour."""
+    mark = marks.state_pixmap(state, share, dpr)
+    ground = theme.panel_ground()
+    image = QImage(mark.size(), QImage.Format_RGB32)
+    image.setDevicePixelRatio(dpr)
+    image.fill(theme.composite(under, ground) if under else ground)
+    painter = QPainter(image)
+    painter.drawPixmap(0, 0, mark)
+    painter.end()
+    return bytes(image.convertToFormat(QImage.Format_Grayscale8).constBits())
+
+
+CYCLE = ("not", "partly", "used", "unknown")
+check("the states are the cycle's", marks.CYCLE_STATES == CYCLE)
+for dpr in (1.0, 1.5):
+    inks = [shape(marks.state_pixmap(s, 0.5, dpr).toImage()) for s in CYCLE]
+    greys = [grey(s, 0.5, dpr) for s in CYCLE]
+    apart = min(sum(abs(a - b) > 40 for a, b in zip(one, other))
+                for i, one in enumerate(greys) for other in greys[i + 1:])
+    check(f"every one has a shape of its own with colour taken away, at {dpr:g}x "
+          f"({apart} pixels apart at least)", len(set(inks)) == 4 and apart >= 8 * dpr)
+check("a mark is 14 px, sharp at the screen's scale, and drawn once",
+      marks.state_pixmap("used", 1, 1.5).size().width() == 21
+      and marks.state_pixmap("used", 1, 1.5).deviceIndependentSize().width() == theme.STATE_MARK == 14
+      and marks.state_pixmap("used", 1, 1.5) is marks.state_pixmap("used", 1, 1.5))
+check("only a partly drawn one shows its share",
+      all(marks.state_pixmap(s, 0.1, 1.0) is marks.state_pixmap(s, 0.9, 1.0)
+          for s in ("not", "used", "unknown"))
+      and grey("partly", 0.3, 1.0) != grey("partly", 0.7, 1.0))
+arcs = {marks.state_pixmap("partly", n / 1000, 1.0).cacheKey() for n in range(-10, 1011)}
+check(f"a thousand shares are a few pictures ({len(arcs)})", 10 <= len(arcs) <= 24)
+check("one drawn of a thousand still shows, and one left of them is not a closed ring",
+      grey("partly", 0.001, 2.0) != grey("not", 0, 2.0)
+      and marks.state_pixmap("partly", 0.999, 2.0).toImage().pixelColor(10, 2)
+      != marks.state_pixmap("partly", 0.5, 2.0).toImage().pixelColor(18, 14))
+quarter = marks.state_pixmap("partly", 0.25, 2.0).toImage()
+check("it fills from the top, clockwise",
+      quarter.pixelColor(21, 7).blue() > 200 and quarter.pixelColor(7, 21).blue() < 200)
+low = min(theme.contrast(theme.color(tone), theme.composite(fill, theme.panel_ground()))
+          for tone in ("text.lo", "accent.hover")
+          for fill in ("surface.zebra", "surface.raised", "accent.soft"))
+check(f"its line and its arc are 3:1 or better on every row ({low:.2f})", low >= 3)
+check("an unknown state of it is refused", raises(lambda: marks.state_pixmap("half", 0, 1.0), ValueError))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

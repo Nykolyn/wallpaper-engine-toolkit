@@ -37,7 +37,8 @@ string, a `Cell` (text in another tone) or a `ChipCell` for each one; or a cell
 that acts: a `ButtonCell` (a text button), a `ButtonsCell` (glyph buttons side by
 side, a row's actions), a `BusyCell` or a `DiscCell`.
 `TagsCell`, `CheckCell` and `ProgressCell` describe Creator rows. A `MarkCell`
-is a `Cell` with the favorite's heart before its text (`marks.py`).
+is a `Cell` with the favorite's heart before its text (`marks.py`); a
+`StateCell`, a wallpaper's state in the cycle with a button of its own.
 
 `ListRow` is the same row for list views (the author list, recent activity):
 a dataclass of what a row says, `paint_list_row` to draw it in any state, and
@@ -66,7 +67,7 @@ from PySide6.QtWidgets import (
 from ... import animations, theme
 from . import icons, marks
 from .base import label
-from .buttons import button_pixmap, button_size, icon_button_pixmap
+from .buttons import StateToggle, button_pixmap, button_size, icon_button_pixmap
 from .chips import chip_pixmap, chip_size
 from .inputs import Dropdown, SpinBox, paint_dropdown
 from .thumbs import PREVIEW_KEY, ThumbLoader, shared as shared_loader
@@ -515,6 +516,33 @@ def buttons_width(slots: int, size: str = "sm") -> int:
 
 
 @dataclass(frozen=True)
+class StateCell:
+    """How far a wallpaper is through the cycle: its mark (`marks.state_pixmap`,
+    `share` of it drawn), the word over a quieter mono line, and at the cell's
+    right end a `button`, which works as a `ButtonsCell`'s does; Ctrl+R on the
+    row presses it too. It is drawn from the left whatever the column's `align`."""
+    state: str
+    share: float
+    words: str
+    meta: str
+    button: CellButton | None = None
+
+    size = "md"             # the button's, as a ButtonsCell's `size`
+
+    def __post_init__(self) -> None:
+        if self.state not in marks.CYCLE_STATES:
+            raise ValueError(f"no state {self.state!r}; there are {', '.join(marks.CYCLE_STATES)}")
+
+    @property
+    def buttons(self) -> tuple[CellButton, ...]:
+        return (self.button,) if self.button is not None else ()
+
+    def width(self) -> int:
+        """The room its button takes."""
+        return buttons_width(len(self.buttons), self.size)
+
+
+@dataclass(frozen=True)
 class BusyCell:
     """Work under way on the row: a ring and its words ("Subscribing…"). The
     ring turns while the table is told the row spins (`Table.set_spinning`)."""
@@ -552,6 +580,8 @@ def _text_of(value) -> str:
         return value.label
     if isinstance(value, ButtonsCell):
         return " · ".join(b.tip for b in value.buttons if b is not None)
+    if isinstance(value, StateCell):
+        return f"{value.words}, {value.meta}" if value.meta else value.words
     if isinstance(value, TagsCell):
         return ", ".join(value.tags)
     if isinstance(value, CheckCell):
@@ -1216,7 +1246,7 @@ class RowDelegate(QStyledItemDelegate):
                               fill, edge, focused, faded, tile=False)
             return
         looks = tuple(self._look(row, c, value) for c, value in enumerate(values)
-                      if isinstance(value, (ButtonCell, ButtonsCell, MarkCell)))
+                      if isinstance(value, (ButtonCell, ButtonsCell, StateCell, MarkCell)))
         thumbs = tuple(table.thumb_key(model.thumb_source(item), table.thumb_size(column))
                        for column in columns if column.thumb)
 
@@ -1494,16 +1524,24 @@ class RowDelegate(QStyledItemDelegate):
                 value.text, *self._table.button_look(self._row, c, value), dpr=self._dpr))
             return
         if isinstance(value, ButtonsCell):
-            for button, box in self.buttons_boxes(value, x, right, middle, align):
-                if button.mark:
-                    glyph = theme.ICON_BUTTON[value.size][1]
-                    painter.drawPixmap(
-                        QPointF(box.center().x() - glyph / 2, box.center().y() - glyph / 2),
-                        icons.pixmap(button.icon, button.tone, glyph, self._dpr))
-                    continue
-                state, ink = self._table.action_look(self._row, c, button)
-                painter.drawPixmap(box.topLeft(), icon_button_pixmap(
-                    button.icon, state, value.size, self._dpr, ink=ink))
+            self._paint_buttons(painter, c, value, x, right, middle, align)
+            return
+        if isinstance(value, StateCell):
+            size = theme.STATE_MARK
+            painter.drawPixmap(QPointF(x, middle - size / 2),
+                               marks.state_pixmap(value.state, value.share, self._dpr))
+            x += size + theme.STATE_GAP
+            end = right
+            if value.button is not None:
+                end -= theme.ICON_BUTTON[value.size][0] + theme.STATE_GAP
+            tone = "text.mid" if value.state == "used" else "text.hi"
+            if value.meta:
+                self._two_lines(painter, x, end - x, middle, value.words, column.type_token(),
+                                tone, value.meta, "text.lo", Qt.AlignLeft)
+            else:
+                self._text(painter, QRectF(x, top, end - x, height), value.words,
+                           column.type_token(), tone, Qt.AlignLeft)
+            self._paint_buttons(painter, c, value, x, right, middle, align)
             return
         if isinstance(value, DiscCell):
             size = theme.TABLE_DISC
@@ -1535,22 +1573,41 @@ class RowDelegate(QStyledItemDelegate):
             if lit:
                 tone = "favorite.name"
             if value.sub:
-                token = column.type_token()
-                main = self._fonts.get(token, value.strong)[1].height()
-                sub = self._fonts.get("type.monoXs")[1].height()
-                first = middle - (main + theme.TABLE_SUB_GAP + sub) / 2
-                self._text(painter, QRectF(box.left(), first, box.width(), main), value.text,
-                           token, tone, align, column.elide, value.strong)
-                self._text(painter, QRectF(box.left(), first + main + theme.TABLE_SUB_GAP,
-                                           box.width(), sub),
-                           value.sub, "type.monoXs",
-                           value.sub_tone or ("text.mid" if lit else "text.lo"), align, "right")
+                self._two_lines(painter, box.left(), box.width(), middle, value.text,
+                                column.type_token(), tone, value.sub,
+                                value.sub_tone or ("text.mid" if lit else "text.lo"), align,
+                                column.elide, value.strong)
                 return
             self._text(painter, box, value.text, column.type_token(),
                        tone, align, column.elide, value.strong)
         elif value is not None:
             self._text(painter, box, str(value), column.type_token(), column.tone,
                        align, column.elide)
+
+    def _two_lines(self, painter: QPainter, left: float, width: float, middle: float, text: str,
+                   token: str, tone: str, sub: str, sub_tone: str, align, elide: str = "right",
+                   strong: bool = False) -> None:
+        """Words over a quieter mono line, the two together about `middle`."""
+        main = self._fonts.get(token, strong)[1].height()
+        under = self._fonts.get("type.monoXs")[1].height()
+        first = middle - (main + theme.TABLE_SUB_GAP + under) / 2
+        self._text(painter, QRectF(left, first, width, main), text, token, tone, align, elide,
+                   strong)
+        self._text(painter, QRectF(left, first + main + theme.TABLE_SUB_GAP, width, under),
+                   sub, "type.monoXs", sub_tone, align)
+
+    def _paint_buttons(self, painter: QPainter, c: int, value: ButtonsCell | StateCell,
+                       left: float, right: float, middle: float, align) -> None:
+        for button, box in self.buttons_boxes(value, left, right, middle, align):
+            if button.mark:
+                glyph = theme.ICON_BUTTON[value.size][1]
+                painter.drawPixmap(
+                    QPointF(box.center().x() - glyph / 2, box.center().y() - glyph / 2),
+                    icons.pixmap(button.icon, button.tone, glyph, self._dpr))
+                continue
+            state, ink = self._table.action_look(self._row, c, button)
+            painter.drawPixmap(box.topLeft(), icon_button_pixmap(
+                button.icon, state, value.size, self._dpr, ink=ink))
 
     def button_box(self, value: ButtonCell, left: float, right: float, middle: float,
                    align) -> QRectF:
@@ -1566,13 +1623,14 @@ class RowDelegate(QStyledItemDelegate):
         return QRectF(x, middle - height / 2, width, height)
 
     @staticmethod
-    def buttons_boxes(value: ButtonsCell, left: float, right: float, middle: float,
+    def buttons_boxes(value: ButtonsCell | StateCell, left: float, right: float, middle: float,
                       align) -> list[tuple[CellButton, QRectF]]:
         """Where each of a ButtonsCell's buttons sits in a cell spanning left to
-        right; empty slots keep their room and are left out."""
+        right; empty slots keep their room and are left out. A StateCell's is
+        at the right end."""
         side = theme.ICON_BUTTON[value.size][0]
         width = value.width()
-        x = (right - width if align == Qt.AlignRight
+        x = (right - width if align == Qt.AlignRight or isinstance(value, StateCell)
              else (left + right - width) / 2 if align == Qt.AlignHCenter else left)
         out = []
         for button in value.buttons:
@@ -1766,7 +1824,8 @@ class Table(QTableView):
 
     sort_changed = Signal(int, object)      # column, Qt.SortOrder
     button_clicked = Signal(int, int)       # row, column: a ButtonCell was clicked
-    # row, column, key: a ButtonsCell's button, or "favorite" for a MarkCell's heart
+    # row, column, key: a ButtonsCell's or a StateCell's button, or "favorite" for a
+    # MarkCell's heart
     action_clicked = Signal(int, int, str)
 
     def __init__(self, parent: QWidget | None = None, *, loader: ThumbLoader | None = None):
@@ -1810,9 +1869,10 @@ class Table(QTableView):
         self._spinning: set[int] = set()
         self._ticker: animations.LoopTicker | None = None
         self._marks = marks.MarkPlayer(self, self._update_mark)
-        shortcut = QShortcut(QKeySequence("Ctrl+D"), self, self._press_current_mark,
-                             context=Qt.WidgetShortcut)
-        shortcut.setAutoRepeat(False)
+        for keys, press in (("Ctrl+D", self._press_current_mark),
+                            ("Ctrl+R", self._press_current_state)):
+            shortcut = QShortcut(QKeySequence(keys), self, press, context=Qt.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
 
         self._loader = loader or ThumbLoader(self)
         self._loader.local_done.connect(self._thumb_arrived)
@@ -2069,13 +2129,13 @@ class Table(QTableView):
     def _resort(self, sort: Callable[[], None]) -> None:
         model: TableModel = self.model()
         chosen = [model.item_index(i.row()) for i in self.selectionModel().selectedRows()]
-        current = model.item_index(self.currentIndex().row())
+        current, column = model.item_index(self.currentIndex().row()), self.currentIndex().column()
         sort()
         self.select_items(chosen)
         if current >= 0:
             row = model.row_of_item(current)
             if row >= 0:
-                self.selectionModel().setCurrentIndex(model.index(row, 0),
+                self.selectionModel().setCurrentIndex(model.index(row, column),
                                                       QItemSelectionModel.NoUpdate)
 
     def select_items(self, indices: Iterable[int]) -> None:
@@ -2327,7 +2387,8 @@ class Table(QTableView):
 
     def _under(self, pos) -> tuple[int, int, object, QRectF] | None:
         """The button under a viewport point: (row, column, the ButtonCell, the
-        ButtonsCell's CellButton or a MarkCell's heart as one, its box), or None."""
+        ButtonsCell's or StateCell's CellButton or a MarkCell's heart as one, its
+        box), or None."""
         model = self.model()
         point = QPointF(pos)
         row = self.rowAt(round(point.y()))
@@ -2344,7 +2405,7 @@ class Table(QTableView):
                 box = self._delegate.button_box(value, left, left + width, middle, align)
                 if box.contains(point):
                     return row, c, value, box
-            elif isinstance(value, ButtonsCell):
+            elif isinstance(value, (ButtonsCell, StateCell)):
                 for button, box in self._delegate.buttons_boxes(value, left, left + width,
                                                                 middle, align):
                     if box.contains(point):
@@ -2440,17 +2501,18 @@ class Table(QTableView):
         """(how, ms since it began) while a row's heart plays, else None."""
         return self._marks.at(row)
 
-    def _mark_column(self, row: int) -> int:
+    def _column_of(self, row: int, kind: type) -> int:
+        """The first column whose cell in this row is a `kind`, or -1."""
         model = self.model()
         item = model.item_at(row) if isinstance(model, TableModel) else None
         if item is None:
             return -1
         return next((c for c in range(len(model.columns))
-                     if isinstance(model.cell(item, c), MarkCell)), -1)
+                     if isinstance(model.cell(item, c), kind)), -1)
 
     def _update_mark(self, row: int) -> bool:
         """Repaint the cell of a row's heart; False when it is not on screen."""
-        c = self._mark_column(row)
+        c = self._column_of(row, MarkCell)
         if c < 0:
             return False
         left, width = self.cell_span(c)
@@ -2461,9 +2523,25 @@ class Table(QTableView):
 
     def _press_current_mark(self) -> None:
         row = self.currentIndex().row()
-        c = self._mark_column(row)
+        c = self._column_of(row, MarkCell)
         if c >= 0 and self.model().cell(self.model().item_at(row), c).mark != "unknown":
             self.action_clicked.emit(row, c, marks.KEY)
+
+    # -- a StateCell's button
+
+    def _press_current_state(self) -> None:
+        row = self.currentIndex().row()
+        c = self._column_of(row, StateCell)
+        button = self.model().cell(self.model().item_at(row), c).button if c >= 0 else None
+        if button is not None and button.enabled:
+            self.action_clicked.emit(row, c, button.key)
+
+    def state_button_box(self, row: int) -> QRect:
+        """Where a row's StateCell has, or would have, its button, in the viewport."""
+        left, width = self.column_spans()[self._column_of(row, StateCell)]
+        side = theme.ICON_BUTTON[StateCell.size][0]
+        middle = self.rowViewportPosition(row) + self.rowHeight(row) / 2
+        return QRectF(left + width - side, middle - side / 2, side, side).toAlignedRect()
 
     def _set_hot_button(self, hot: tuple[int, int, str | None] | None) -> None:
         if hot != self._hot_button:
@@ -2728,22 +2806,41 @@ class TableBar(_Bar):
 
 class TableSummary(_Bar):
     """A line of facts over a table, divided by hairlines:
-    `33 421 folders | 8 204 never used | 4.2 TB | W:\\wallpaper_reserve`.
-    The first is the headline, in text.body; the rest are text.lo."""
+    `33 421 folders | 8 204 not shown | 4.2 TB | W:\\wallpaper_reserve`.
+    The first is the headline, in text.body; the rest are text.lo.
+
+    With `states` the table's filters by state follow the headline, and the
+    other facts go to the far end. One is on at most, and a second press turns
+    it off."""
+
+    state_picked = Signal(str)      # the key of the filter now on, "" for none
 
     def __init__(self, items: Sequence[str] = (), parent: QWidget | None = None):
         super().__init__(parent, ground=None, line="bottom", pad=(theme.SP_8, theme.TABLE_PAD))
         self.row.setSpacing(0)
         self._labels: list[QLabel] = []
+        self._toggles: list[StateToggle] = []
+        self._keys: list[str] = []          # of the toggles that show
+        self._picked = ""
+        self._states_enabled = True
+        self._filters = QHBoxLayout()
+        self._filters.setSpacing(theme.TABLE_STATES[1])
+        self._filters.addStretch(1)
+        self.row.addLayout(self._filters)
         self.row.addStretch(1)
         self.set_items(items)
 
-    def set_items(self, items: Sequence[str]) -> None:
+    def set_items(self, items: Sequence[str],
+                  states: Sequence[tuple[str, str, str, str]] = ()) -> None:
+        """The facts, and the filters as (key, state of `marks.CYCLE_STATES`,
+        words, tool tip). A pick stays while its key does; one that goes is
+        cleared, and `state_picked` says so."""
         items = list(items)
         while len(self._labels) < len(items):
             words = label("", "type.monoSm", "lo")
             words.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-            self.row.insertWidget(len(self._labels), words)
+            # the filters' layout is between the first and the second
+            self.row.insertWidget(len(self._labels) + bool(self._labels), words)
             self._labels.append(words)
         for i, words in enumerate(self._labels):
             shown = i < len(items)
@@ -2754,8 +2851,53 @@ class TableSummary(_Bar):
                 words.style().unpolish(words)
                 words.style().polish(words)
                 left = 0 if i == 0 else theme.SP_12
-                words.setContentsMargins(left, 0, theme.SP_12, 0)
+                at_the_end = states and 0 < i == len(items) - 1
+                words.setContentsMargins(left, 0, 0 if at_the_end else theme.SP_12, 0)
+        self._set_states(list(states))
         self.update()
+
+    def _set_states(self, states: list[tuple[str, str, str, str]]) -> None:
+        while len(self._toggles) < len(states):
+            toggle = StateToggle(self)
+            toggle.setEnabled(self._states_enabled)
+            toggle.clicked.connect(
+                lambda on, n=len(self._toggles): self.pick(self._keys[n] if on else ""))
+            self._filters.insertWidget(len(self._toggles), toggle)
+            self._toggles.append(toggle)
+        self._keys = [key for key, *_ in states]
+        for toggle, (key, state, text, tip) in zip(self._toggles, states):
+            toggle.set_state(state)
+            toggle.setText(text)
+            toggle.setToolTip(tip)
+            toggle.setChecked(key == self._picked)
+        for n, toggle in enumerate(self._toggles):
+            toggle.setVisible(n < len(states))
+        self.row.setStretchFactor(self._filters, bool(states))
+        self.row.setStretch(self.row.count() - 1, not states)
+        pad = theme.TABLE_STATES[0] if states else theme.SP_8
+        self.row.setContentsMargins(theme.TABLE_PAD, pad, theme.TABLE_PAD, pad)
+        if self._picked not in self._keys:
+            self.pick("")
+
+    def picked(self) -> str:
+        """The key of the filter that is on, "" for none."""
+        return self._picked
+
+    def pick(self, key: str) -> None:
+        """Turn one filter on and the others off, or all off with ""; a change is
+        said by `state_picked`, as a click's is."""
+        if key and key not in self._keys:
+            raise KeyError(f"no filter {key!r}; there are {', '.join(self._keys)}")
+        for toggle, its in zip(self._toggles, self._keys):
+            toggle.setChecked(its == key)
+        if key != self._picked:
+            self._picked = key
+            self.state_picked.emit(key)
+
+    def set_states_enabled(self, on: bool) -> None:
+        self._states_enabled = on
+        for toggle in self._toggles:
+            toggle.setEnabled(on)
 
     def items(self) -> list[str]:
         return [w.text() for w in self._labels if not w.isHidden()]
@@ -2764,7 +2906,7 @@ class TableSummary(_Bar):
         painter = QPainter(self)
         self.paint_ground(painter)
         line = theme.color("border.hairline")
-        for words in self._labels[1:]:
+        for words in self._labels[2 if self._keys else 1:]:
             if not words.isHidden():
                 g = words.geometry()
                 painter.fillRect(QRectF(g.left(), g.top(), 1, g.height()), line)

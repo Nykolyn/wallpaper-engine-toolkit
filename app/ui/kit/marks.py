@@ -1,6 +1,9 @@
-"""The favorite's mark: the heart a `MarkCell` draws in a Table and on a
-ThumbGrid's card, the light behind a favorite's name, and the short animation
-of a change.
+"""The marks a wallpaper's row carries: the favorite's, and its state in the cycle.
+
+The favorite's is the heart a `MarkCell` draws in a Table and on a ThumbGrid's
+card, the light behind a favorite's name, and the short animation of a change.
+The cycle's (`state_pixmap`) is a small ring, for a `StateCell` and the filters
+over its table; the rest here is about the heart.
 
 What a mark says is one of the favorites service's states, a plain string:
 `on`, `off`, `unknown` (Steam's list was never read), `saving-` and `refused-`
@@ -200,6 +203,54 @@ def card_light(side: int, foot: float, radius: int, dpr: float) -> QPixmap:
         painter.fillPath(shape.subtracted(preview), Qt.black)
         painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
         painter.drawPixmap(0, 0, wash_pixmap(side, radius + foot, theme.MARK_WASH_CARD, 0, dpr))
+        painter.end()
+    return found
+
+
+# ---- how far a wallpaper is through the cycle ---------------------------------------------
+
+CYCLE_STATES = ("not", "partly", "used", "unknown")
+_states: dict[tuple, QPixmap] = {}
+
+
+def state_pixmap(state: str, share: float, dpr: float) -> QPixmap:
+    """A wallpaper's state in the cycle, in its square (`theme.STATE_MARK`): a
+    hollow ring (`not` shown), a ring with the `share` of it that has been drawn
+    (`partly`; the others have none), a disc with a check (`used` up), a dashed
+    ring (`unknown`)."""
+    if state not in CYCLE_STATES:
+        raise ValueError(f"no state {state!r}; there are {', '.join(CYCLE_STATES)}")
+    # Never so short that it is not seen, never closed while something is left.
+    step = (min(max(round(share * theme.STATE_STEPS), 3), theme.STATE_STEPS - 1)
+            if state == "partly" else 0)
+    key = (state, step, round(dpr, 3))
+    found = _states.get(key)
+    if found is None:
+        side = theme.STATE_MARK
+        found = _states[key] = _blank(side, side, dpr)
+        painter = QPainter(found)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if state == "used":
+            points, stroke = theme.STATE_CHECK
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.color("text.lo"))
+            painter.drawEllipse(QRectF(1, 1, side - 2, side - 2))
+            painter.setPen(QPen(theme.color("text.onAccent"), stroke))
+            painter.drawPolyline([QPointF(x, y) for x, y in points])
+        else:
+            across, stroke = theme.STATE_RING
+            pen = QPen(theme.color("text.lo"), stroke)
+            if state == "unknown":
+                pen.setCapStyle(Qt.FlatCap)
+                dash = math.pi * across / theme.STATE_DASHES / stroke / 2       # in strokes
+                pen.setDashPattern([dash, dash])
+            painter.setPen(pen)
+            painter.drawEllipse(QPointF(side / 2, side / 2), across / 2, across / 2)
+        if step:
+            across, stroke = theme.STATE_ARC
+            painter.setPen(QPen(theme.color("accent.hover"), stroke, Qt.SolidLine, Qt.FlatCap))
+            painter.drawArc(QRectF((side - across) / 2, (side - across) / 2, across, across),
+                            90 * 16, -round(360 * 16 * step / theme.STATE_STEPS))
         painter.end()
     return found
 

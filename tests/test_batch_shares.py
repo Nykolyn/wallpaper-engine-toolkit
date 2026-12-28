@@ -7,6 +7,7 @@ import random
 import shutil
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,6 +21,7 @@ from app.engines.rotator import config as rc, core                        # noqa
 from app.engines.rotator.config import Config, History, RunRecord         # noqa: E402
 from app.engines.rotator.meta import read_meta                            # noqa: E402
 from app.engines.rotator.runner import RotationRun                        # noqa: E402
+from tallies import tally_of                                              # noqa: E402
 
 
 def names(prefix, n):
@@ -68,7 +70,8 @@ def shortages(events):
     """The share lines after the split: what came short, or was not there."""
     said = lines(events)
     at = next(i for i, line in enumerate(said) if "drawn from the rest" in line)
-    return [line for line in said[at + 1:] if not line.startswith("Selected ")]
+    return [line for line in said[at + 1:]
+            if not line.startswith(("Selected ", "The last batch "))]
 
 
 # ---- sizes and settings ------------------------------------------------------
@@ -118,10 +121,9 @@ def test_bad_values_fall_back():
     assert Config.from_dict({"count": 0}).count == 1000
 
 
-def split(fav=10, mult=10, count=200, **counts):
+def split(fav=10, mult=10, count=200, available=1000, favorites=500, multiplied=500, both=0):
     cfg = Config(favorite_share=fav, multiplier_share=mult, count=count)
-    return core.split_batch(cfg, **{"available": 1000, "favorites": 500,
-                                    "multiplied": 500, "both": 0, **counts})
+    return core.split_batch(cfg, tally_of(available, favorites, multiplied, both))
 
 
 def test_split_batch():
@@ -135,6 +137,7 @@ def test_split_batch():
     assert (s.favorites, s.multiplied, s.rest) == (20, 80, 100)
     s = split(available=5, favorites=0, multiplied=0)            # a short tail
     assert (s.batch, s.favorites, s.multiplied, s.rest) == (5, 0, 0, 5)
+    assert (s.favorites_asked, s.multiplied_asked) == (20, 20)   # of the 200, not of the 5
 
 
 # ---- the draw ----------------------------------------------------------------
@@ -165,8 +168,8 @@ def test_shortage_is_filled_by_the_rest():
     assert (rotator.drawn_favorites, rotator.drawn_multiplied) == (3, 1)
     assert "3 favorites · 1 with a Multiplier · 16 drawn from the rest" in lines(events)
     assert shortages(events) == [
-        "Only 3 favorites have quota left; the ordinary draw fills the other 7.",
-        "Only 1 with a Multiplier has quota left; the ordinary draw fills the other 4."]
+        "Only 3 favorites in the reserve; the ordinary draw fills the other 7.",
+        "Only 1 with a Multiplier has Remaining left; the ordinary draw fills the other 4."]
     assert warnings(events) == []                # a shortage is not a problem
 
 
@@ -180,13 +183,16 @@ def test_second_share_gets_what_is_left():
         "With a Multiplier gets 3 of the 5 asked for: favorites are filled first."]
 
 
-def test_exhausted_favorite_is_not_drawn():
-    cfg, history, marks = world("spent", ["spent", "fresh", *names("o", 8)],
-                                favorites=["spent", "fresh"], used=["spent"], count=5,
-                                favorite_share=100, multiplier_share=0)
-    rotator, record, _events = run(cfg, history, marks)
-    assert "spent" not in record.moved and "fresh" in record.moved
-    assert rotator.drawn_favorites == 1
+def test_used_up_favorite_is_drawn_by_its_share_only():
+    for share, drawn in ((2, 2), (1, 1)):
+        cfg, history, marks = world(f"spent{share}", ["spent", "fresh", *names("o", 8)],
+                                    favorites=["spent", "fresh"], used=["spent"], count=5,
+                                    favorite_share=share, favorite_unit="number",
+                                    multiplier_share=0)
+        rotator, record, _events = run(cfg, history, marks)
+        assert ("spent" in record.moved) is (share == 2) and "fresh" in record.moved
+        assert rotator.drawn_favorites == drawn
+        assert MultiplierStore().usage(history.runs).remaining("spent") == 0
 
 
 def test_both_counts_once():
@@ -197,7 +203,7 @@ def test_both_counts_once():
     rotator, record, events = run(cfg, history, marks)
     assert record.moved_count == 8 and set(both) <= set(record.moved)
     assert (rotator.drawn_favorites, rotator.drawn_multiplied) == (4, 0)
-    assert shortages(events) == ["Every wallpaper with a Multiplier and quota is already "
+    assert shortages(events) == ["Every wallpaper with a Multiplier and Remaining is already "
                                  "drawn as a favorite; the ordinary draw fills the 4."]
 
 
@@ -205,11 +211,11 @@ def test_nothing_to_draw_from():
     cfg, history, marks = world("none", names("o", 30), count=20,
                                 favorite_share=100, multiplier_share=0)
     assert shortages(run(cfg, history, marks)[2]) == [
-        "No favorites with quota; the ordinary draw fills the 20."]
+        "No favorites in the reserve; the ordinary draw fills the 20."]
     cfg, history, marks = world("none2", names("o", 30), count=20,
                                 favorite_share=0, multiplier_share=25)
     assert shortages(run(cfg, history, marks)[2]) == [
-        "No wallpapers with a Multiplier have quota left; the ordinary draw fills the 5."]
+        "No wallpapers with a Multiplier have Remaining left; the ordinary draw fills the 5."]
 
 
 def test_few_multiplied_mostly_favorites():
@@ -230,22 +236,31 @@ def test_few_multiplied_mostly_favorites():
 
 
 def test_never_less_than_preview_promised():
-    dice = random.Random(1)
+    dice, seen_by = random.Random(1), Counter()
     for i in range(150):
         random.seed(i)
         everyone = names("w", dice.randint(1, 12))
         some = lambda: dice.sample(everyone, dice.randint(0, len(everyone)))
         cfg, history, marks = world(
-            f"rand{i}", everyone, favorites=some(), multiplied=some(), used=some(),
+            f"rand{i}", everyone, favorites=some(), multiplied=some(),
+            used=some() + some() + some(),
             count=dice.randint(1, 12), favorite_share=dice.choice([0, 10, 50, 100]),
             multiplier_share=dice.choice([0, 10, 50, 100]))
-        promised = core.Rotator(cfg, history, marks).preview()["split"]
+        preview = core.Rotator(cfg, history, marks).preview()
+        promised = preview["split"]
         _rotator, record, events = run(cfg, history, marks)
         said = next(line for line in lines(events) if "drawn from the rest" in line)
         favorites, multiplied, rest = (int(part.split()[0]) for part in said.split(" · "))
-        assert favorites >= promised.favorites, (i, promised, said)
-        assert multiplied >= promised.multiplied, (i, promised, said)
-        assert favorites + multiplied + rest == record.moved_count == promised.batch
+        assert favorites == promised.favorites, (i, promised, said)
+        assert promised.multiplied <= multiplied <= promised.multiplied_most, (i, promised, said)
+        assert favorites + multiplied + rest == record.moved_count
+        assert promised.batch <= record.moved_count <= promised.batch_most, (i, promised, said)
+        assert promised.new_cycle == preview["will_reset"] == record.history_reset
+        after = core.Rotator(cfg, history, marks).preview()["tally"]
+        if promised.last:
+            assert not after.unseen, (i, promised, said)
+        seen_by[promised.last, promised.new_cycle, promised.batch < promised.batch_most] += 1
+    assert len(seen_by) == 4, seen_by       # ordinary, last, last of an unsure size, new cycle
 
 
 def test_protected_favorite_stays_and_is_not_counted():
@@ -263,11 +278,10 @@ def test_shares_after_a_reset():
     cfg, history, marks = world("reset", everyone, favorites=["f"], count=4,
                                 favorite_share=25, multiplier_share=25)
     MultiplierStore().set_multiplier("m", 2)
-    history.runs[:0] = [RunRecord("a", "2026-10-01 10:00:00", everyone),
-                        RunRecord("b", "2026-10-02 10:00:00", ["m"])]
+    history.runs[:0] = [RunRecord("a", "2026-10-01 10:00:00", everyone)]
     history.save()
     preview = core.Rotator(cfg, history, marks).preview()
-    assert preview["will_reset"] and preview["available_unique"] == 0
+    assert preview["will_reset"] and preview["available_unique"] == 1
     assert (preview["split"].favorites, preview["split"].multiplied,
             preview["split"].rest) == (1, 1, 2)
     rotator, record, _events = run(cfg, history, marks)
@@ -281,10 +295,12 @@ def test_preview_counts_what_returns():
                                 favorite_share=50, multiplier_share=25)
     preview = core.Rotator(cfg, history, marks).preview()
     assert preview["favorites_problem"] == ""
-    assert preview["split"] == core.Split(8, 1, 1, 6, 4, 2, 1, 1)
+    assert preview["split"] == core.Split(
+        8, 8, 1, 1, 6, 4, 2, 1, 1, 1, new_cycle=False, last=True, short=False, full=False,
+        runs_left=1)
     # other shares, from the same counts, without looking at the folders again
     cfg.favorite_share = 0
-    assert core.split_batch(cfg, **preview["pools"]) == \
+    assert core.split_batch(cfg, preview["tally"]) == \
         core.Rotator(cfg, history, marks).preview()["split"]
 
 

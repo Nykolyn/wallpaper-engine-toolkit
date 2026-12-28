@@ -19,8 +19,9 @@ A surface repaints only the strip round a widget whose outside changed, so
 nothing here runs per frame.
 
 It also holds the small pieces every module draws with: `label()`, `Glyph`,
-`Elided` (one line cut with an ellipsis, which a QLabel cannot do) and
-`LiveDot` (the pulse of a job that runs).
+`Elided` (one line cut with an ellipsis, which a QLabel cannot do),
+`LiveDot` (the pulse of a job that runs) and `PopupBox` (what opens beside a
+control and goes with a click elsewhere).
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ import shiboken6
 from PySide6.QtCore import (
     QEvent, QMargins, QObject, QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QRegion
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QAbstractSpinBox, QComboBox, QLabel, QLayout, QSizePolicy, QWidget,
 )
@@ -669,3 +670,61 @@ class Interactive:
         super().changeEvent(event)
         if event.type() == QEvent.EnabledChange:
             self.state_changed()
+
+
+# ---- what opens over the page ----------------------------------------------------------
+
+class PopupBox(Caster, QWidget):
+    """A box on surface.popup over elev.3, a hairline edge and the sheen.
+
+    It is a window of its own, with room round it for its shadow, which it
+    draws itself. `embedded=True` makes it an ordinary child instead, whose
+    shadow its surface draws — how the kit preview shows it open.
+    """
+
+    def __init__(self, owner: QWidget | None, *, embedded: bool = False,
+                 parent: QWidget | None = None):
+        flags = (Qt.Widget if embedded
+                 else Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        QWidget.__init__(self, parent if embedded else owner, flags)
+        self._embedded = embedded
+        declare(self)                   # its controls' shadows and rings go over its ground
+        if not embedded:
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            # a click outside closes it, and is not replayed onto what opened
+            # it, which would open it again
+            self.setAttribute(Qt.WA_NoMouseReplay)
+
+    def _window_margins(self) -> QMargins:
+        if self._embedded:
+            return QMargins()
+        left, top, right, bottom = theme.shadow_reach("elev.3")
+        return QMargins(left, top, right, bottom)
+
+    def box(self) -> QRectF:
+        """The box inside the window, without the room for its shadow."""
+        m = self._window_margins()
+        return QRectF(self.rect()).adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+
+    def outside_margins(self) -> QMargins:
+        return elevation_margins("elev.3") if self._embedded else QMargins()
+
+    def paint_outside(self, painter: QPainter) -> None:
+        theme.paint_shadow(painter, QRectF(self.rect()), "elev.3", theme.R_ROW)
+
+    def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
+        follow(self)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        box = self.box()
+        if not self._embedded:
+            theme.paint_shadow(painter, box, "elev.3", theme.R_ROW)
+        path = QPainterPath()
+        path.addRoundedRect(box, theme.R_ROW, theme.R_ROW)
+        painter.fillPath(path, theme.color("surface.popup"))
+        theme.paint_sheen(painter, box, theme.R_ROW, "elev.3")
+        painter.setPen(QPen(theme.color("border.control"), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5),
+                                theme.R_ROW - 0.5, theme.R_ROW - 0.5)
+        paint(painter, self, event.rect())

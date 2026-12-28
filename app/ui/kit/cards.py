@@ -1,7 +1,7 @@
 """Cards: StatCard and MonitorCard.
 
 - StatCard is one number with its overline and a caption ("RESERVE · 33 421 ·
-  8 204 never used"). Its states: default; hover, for a card that opens a page
+  8 204 not shown"). Its states: default; hover, for a card that opens a page
   (the glass brightens, the edge strengthens and a ↗ follows the number);
   loading, three shimmering bars where the words will be; empty, "—" and why
   ("no run yet"). The number can take a tone (warn for "89 new").
@@ -63,7 +63,7 @@ class StatCard(Interactive, GlassPanel):
     """One figure on glass. `clickable=True` gives it the hover state and a
     `clicked` signal (it opens the page the number comes from).
 
-        StatCard("Reserve", 33421, "8 204 never used")
+        StatCard("Reserve", 33421, "8 204 not shown")
         StatCard("New since last review", 89, "from 12 authors", tone="warn")
         StatCard("Duplicates set aside")            # empty: "—", no run yet
 
@@ -383,7 +383,7 @@ class MonitorView:
 
 # ---- MonitorCard ------------------------------------------------------------------------------
 
-class _Badge(QWidget):
+class Badge(QWidget):
     """LEADING, PAUSED, DISCONNECTED: mono capitals on a solid fill."""
 
     def __init__(self, parent: QWidget | None = None):
@@ -511,7 +511,7 @@ class MonitorCard(GlassPanel):
         head.setSpacing(theme.SP_8)
         self._glyph = Glyph("monitor", "text.mid", theme.MONITOR_ICON)
         self._name = label("", "type.h3" if detail else "type.body", "hi")
-        self._badge = _Badge()
+        self._badge = Badge()
         self._resolution = label("", "type.monoXs", "lo")
         self._menu = IconButton("dots", "More for this monitor", size="sm")
         self._menu.hide()

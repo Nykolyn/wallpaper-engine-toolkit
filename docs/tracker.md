@@ -115,9 +115,10 @@ need it — see [cycles](#cycles).
   - **SHOWN**: how long it stayed up — until the next one came up, in real
     time, like the pace.
   - **STATE**: on screen, the time it came up, or queued.
-  - **MULTIPLIER**: the permanent editable quota for reserve selections.
-  - **REMAINING**: future selections left in the reserve cycle; separate from
-    the monitor card's countdown until its playlist finishes.
+  - **MULTIPLIER**: how many times the Rotator may draw the wallpaper in one of
+    [its cycles](rotator.md#the-cycle). You can change it here.
+  - **REMAINING**: how many of those are left. It has nothing to do with the
+    monitor card's countdown.
   - Two small buttons at the end of each row, quiet until the pointer is on
     the row, each saying what it does in its tool tip: **Mark [protected]** and **Delete** (see [a row's
     actions](#a-rows-actions)).
@@ -326,11 +327,14 @@ harmless: the next start makes it again.
   to swap in 1 000 folders from the reserve." The second sentence is left out
   when the Rotator's settings do not say how many folders a run moves in. When
   the window has counted the reserve within the last day, with no rotation
-  since and for the same batch size, it says how many have never been used:
-  "Rotate to swap in 1 000 of the 4 210 folders that have never been used", or,
-  with fewer left than a run moves, that the run draws from the whole reserve
-  again. The tray does not list the reserve itself (it is on the wallpaper
-  disk): the window leaves its count in `data/reserve_count.json`.
+  since, no reset or Multiplier edit either, and for the same batch size, it says
+  how many are not shown yet (a size that depends on the draw as a range,
+  *90–95*):
+  "Rotate to swap in 1 000; 4 210 are not shown yet in this cycle.", or, when
+  the run begins a new cycle, "Rotate to swap in 1 000: every wallpaper has been
+  shown, so a new cycle begins." (*every wallpaper that could be moved* when a
+  folder cannot be). The tray does not list the reserve itself (it is on the
+  wallpaper disk): the window leaves its count in `data/reserve_count.json`.
 - *Playlist started over* — "Monitor1 is back at wallpaper 1 of 201 without a
   rotation — Wallpaper Engine restarted or the playlist was rebuilt. The count
   starts again."
@@ -784,7 +788,7 @@ the number that answers "when can I rotate?".
 | `data/tracker.log` | every launch, whether the tray appeared, any crash |
 | `data/suite.json` under `tracker` | safety-check interval (`heartbeat`, seconds), `config.json` path, which monitor the icon shows |
 | `data/favorites.sqlite` | favorites: Steam's as last read, and the Toolkit's own |
-| `data/multipliers.json` | permanent reserve multipliers shared with Rotator, changed by the table's Multiplier select |
+| `data/multipliers.json` | the Multipliers, shared with the Rotator; the table's Multiplier select changes them |
 
 It **reads** the Rotator's `history.json` to date a cycle and never writes to
 it. The tracker writes nothing back to Wallpaper Engine; rotations
@@ -813,13 +817,15 @@ The page saves favorites and multiplier edits, renames folders in myprojects whe
 
 ## Multiplier and Remaining
 
-**Multiplier** is an editable select; its permanent value defaults to 1.
-**Remaining** is the number of future selections in the current reserve cycle,
-not the number of times Wallpaper Engine has displayed the active wallpaper.
-A wallpaper selected with multiplier 1 has Remaining 0 while still in the active playlist.
-Changing its Multiplier to 20 immediately leaves 19 future selections.
+These two belong to the [Rotator's cycle](rotator.md#the-cycle), not to the pass
+Wallpaper Engine is on. **Multiplier** is how many times the Rotator may draw a
+wallpaper in one cycle, 1 unless you change it. **Remaining** is how many of those
+are left, not how often Wallpaper Engine has shown it.
 
-Remaining is `max(Multiplier - successful selections this cycle, 0)`.
-Reducing a multiplier does not remove an active wallpaper or erase past selections.
-An edit during a running rotation applies to the next selection snapshot.
-The same values are shown in Rotator's Reserve and Current tables.
+A wallpaper with Multiplier 1 has Remaining 0 while it is still in the playlist:
+it was drawn once to get there. Changing its Multiplier to 20 leaves 19 at once.
+A lower Multiplier takes nothing out of the playlist and forgets nothing that was
+drawn. A change made while a rotation runs counts from the next one.
+
+The Rotator's Reserve and Current tables have the same values. There you can also
+[reset](rotator.md#starting-over-by-hand) a wallpaper, and this table follows.

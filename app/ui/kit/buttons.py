@@ -18,6 +18,7 @@ ring only when the keyboard brought focus there.
 - LinkButton: an action written as a link, for a toast, the status line or a
   line inside a list. Never a dialog's default.
 - FavoritesButton: a table's "favorites only", on or off.
+- StateToggle: a table's "only those in this state", on or off (TableSummary's).
 
 A text button can lead with an icon (`icon="folder"`) and end with a key cap
 (`key="Ctrl+V"`). Sizes: "sm" for inline actions in a card header, "md" (the
@@ -35,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from ... import theme
-from . import icons
+from . import icons, marks
 from .base import Caster, Fade, Interactive, elevation_margins, follow, token
 
 # variant → state → (fill, edge, text). A colour is a token, `token/alpha`, or
@@ -85,6 +86,19 @@ LOOKS: dict[str, dict[str, tuple[str | None, str | None, str]]] = {
         "pressed": ("favorite.light/.1", "favorite.line", "favorite.name"),
         "disabled": ("surface.washDisabled", "border.control", "text.disabled"),
     },
+    # StateToggle, off and on
+    "state": {
+        "default": (None, "border.control", "text.mid"),
+        "hover": ("surface.washHover", "border.control", "text.mid"),
+        "pressed": ("surface.washPress", "border.control", "text.mid"),
+        "disabled": (None, "border.hairline", "text.disabled"),
+    },
+    "stateOn": {
+        "default": ("surface.raised", "border.focus", "text.hi"),
+        "hover": ("surface.raised", "border.focus", "text.hi"),
+        "pressed": ("surface.press", "border.focus", "text.hi"),
+        "disabled": ("surface.raised", "border.hairline", "text.disabled"),
+    },
     # IconButton; disabled is the default look at 40 %
     "icon": {
         "default": (None, None, "text.mid"),
@@ -94,7 +108,8 @@ LOOKS: dict[str, dict[str, tuple[str | None, str | None, str]]] = {
     },
 }
 RAISED = ("accent", "secondary", "danger")      # sheen and elev.1 at rest
-EDGED = ("secondary", "outlined", "favorites", "favoritesOn")   # their edge turns border.focus with the ring
+# their edge turns border.focus with the ring
+EDGED = ("secondary", "outlined", "favorites", "favoritesOn", "state", "stateOn")
 
 
 def _plain(text: str) -> str:
@@ -238,8 +253,7 @@ class _TextButton(_Painted, QPushButton):
         x = (self.width() - self._content_width()) / 2
         middle = self.height() / 2
         if self._icon:
-            glyph = icons.pixmap(self._icon, self._icon_ink(colour), s.icon, self.devicePixelRatioF())
-            painter.drawPixmap(QPointF(x, middle - s.icon / 2), glyph)
+            painter.drawPixmap(QPointF(x, middle - s.icon / 2), self._glyph(colour))
             x += s.icon + s.gap
         if self.text():
             width = self._metrics().horizontalAdvance(_plain(self.text()))
@@ -253,6 +267,10 @@ class _TextButton(_Painted, QPushButton):
         if self._key:
             self._paint_key(painter, x, middle)
         self._paint_after(painter, x, colour)
+
+    def _glyph(self, ink: QColor) -> QPixmap:
+        return icons.pixmap(self._icon, self._icon_ink(ink), self._size.icon,
+                            self.devicePixelRatioF())
 
     def _icon_ink(self, ink: QColor) -> QColor:
         return ink
@@ -455,6 +473,40 @@ class FavoritesButton(_TextButton):
         painter.setPen(ink if self.isChecked() or not self.isEnabled() else token("text.lo"))
         words = self._metrics()             # on the line the word stands on
         painter.drawText(QPointF(x, (self.height() + words.ascent() - words.descent()) / 2), self._note)
+
+
+class StateToggle(_TextButton):
+    """Shows only the wallpapers in one state of the cycle while it is on: the
+    state's mark (`marks.CYCLE_STATES`), how many and the word."""
+
+    _variant = "state"
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("", parent, size="xs")
+        self.setCheckable(True)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.toggled.connect(self._switched)
+
+    def set_state(self, state: str) -> None:
+        self._icon = state              # its mark, where the others have a glyph
+        self.update()
+
+    def _switched(self, on: bool) -> None:
+        self._variant = "stateOn" if on else "state"
+        self.state_changed()
+
+    def _glyph(self, ink: QColor) -> QPixmap:
+        mark = marks.state_pixmap(self._icon, 0.5, self.devicePixelRatioF())
+        if self.isEnabled():
+            return mark
+        dimmed = QPixmap(mark.size())
+        dimmed.setDevicePixelRatio(mark.devicePixelRatio())
+        dimmed.fill(Qt.transparent)
+        painter = QPainter(dimmed)
+        painter.setOpacity(theme.DISABLED_OPACITY)
+        painter.drawPixmap(0, 0, mark)
+        painter.end()
+        return dimmed
 
 
 class LinkButton(Interactive, Caster, QAbstractButton):

@@ -13,7 +13,8 @@ ActivityLine.
 - CardTitle is a card's title, a quieter subtitle beside it, and actions on
   the right.
 - Callout is a tinted note inside a panel: an icon, an optional title, the
-  body, and optional actions on the right (Retry / Skip).
+  body, optional links in or under it, and optional actions on the right
+  (Retry / Skip).
 - MetricStrip is two to four numbers with their captions, divided by hairlines
   ("1 000 moved in · 998 returned · 3 duplicates · 2 failed").
 - EmptyState is what a page says when there is nothing to show yet, or the
@@ -26,7 +27,9 @@ ActivityLine.
 """
 from __future__ import annotations
 
+import html
 import os
+from typing import Sequence
 
 from PySide6.QtCore import QMargins, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
@@ -36,7 +39,7 @@ from PySide6.QtWidgets import (
 
 from ... import animations, theme
 from . import base, icons
-from .base import Caster, Glyph, elevation_margins, follow, grouped, label, set_tone
+from .base import NBSP, Caster, Glyph, elevation_margins, follow, grouped, label, set_tone
 from .tables import Thumb, paint_spinner
 
 _UNSET = object()
@@ -262,10 +265,23 @@ CALLOUT_TONES: dict[str, tuple[str, str, str, str, str]] = {
 }
 
 
+class _Words(QLabel):
+    """A Callout's body. Reached with Tab it is at a link at once, in Qt's dotted
+    line; a QLabel would take the focus first and show nothing for it."""
+
+    def focusInEvent(self, event) -> None:      # noqa: N802 - Qt's name
+        super().focusInEvent(event)
+        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason):
+            self.focusNextPrevChild(event.reason() == Qt.TabFocusReason)
+
+
 class Callout(QFrame):
     """A note inside a panel, tinted by its tone: neutral, info, warn, danger
     or ok. An icon, an optional title, the body, and actions on the right
-    (`add_action`) when the note offers a way out."""
+    (`add_action`) or links in the body (`set_body`) when the note offers a
+    way out."""
+
+    link_clicked = Signal(str)          # a link's key
 
     def __init__(self, body: str = "", parent: QWidget | None = None, *,
                  tone: str = "neutral", title: str = "", icon: str | None = None):
@@ -286,9 +302,13 @@ class Callout(QFrame):
         self._title.setWordWrap(True)
         if not title:
             self._title.hide()          # never shown while it has no parent (see CardTitle)
-        self._body = label(body, "type.caption", body_tone)
+        self._words = body
+        self._body = _Words(body)
+        self._body.setFont(theme.font("type.caption"))
+        self._body.setProperty("tone", body_tone)
         self._body.setWordWrap(True)
         self._body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._body.linkActivated.connect(self.link_clicked)
         if not body:
             self._body.hide()           # a title alone says it all
         words.addWidget(self._title)
@@ -302,11 +322,33 @@ class Callout(QFrame):
     def tone(self) -> str:
         return self._tone
 
-    def body(self) -> str:
-        return self._body.text()
+    def set_tone(self, tone: str) -> None:
+        self._tone = tone
+        _, _, glyph_colour, body_tone, icon = CALLOUT_TONES[tone]
+        self._glyph.set_icon(icon, glyph_colour)
+        set_tone(self._body, body_tone)
+        self.update()
 
-    def set_body(self, text: str) -> None:
-        self._body.setText(text)
+    def body(self) -> str:
+        return self._words
+
+    def set_body(self, text: str, links: Sequence[tuple[str, str]] = (), *,
+                 below: bool = False) -> None:
+        """`links`, as (key, words), follow the text, or stand on a line of their
+        own `below` it."""
+        self._words, shown, form = text, text, Qt.AutoText
+        if links:
+            colour = theme.color("accent.hover").name()
+            anchors = (NBSP * 4).join(
+                f'<a href="{key}" style="color:{colour};text-decoration:none">{html.escape(words)}</a>'
+                for key, words in links)
+            shown, form = html.escape(text) + ("<br>" if below else " ") + anchors, Qt.RichText
+        if shown != self._body.text():      # else a link keeps the keyboard's focus
+            self._body.setTextFormat(form)
+            self._body.setText(shown)
+            self._body.setTextInteractionFlags(
+                Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard
+                if links else Qt.TextSelectableByMouse)
         self._body.setVisible(bool(text))
 
     def set_title(self, text: str) -> None:
@@ -745,7 +787,8 @@ class StepList(QWidget):
             line.setSpacing(theme.STEP_GAP)
             marker = _StepMarker(state, last)
             words = QVBoxLayout()
-            words.setContentsMargins(0, 0, 0, 0 if last else theme.STEP_PAD)
+            words.setContentsMargins(0, 0, 0, 0 if last else
+                                     theme.STEP_PAD if caption else theme.STEP_PAD_LINE)
             words.setSpacing(theme.SP_2)
             name = label(title, "type.step", STEP_TITLE_TONES[state])
             name.setWordWrap(True)
@@ -753,6 +796,8 @@ class StepList(QWidget):
             note.setWordWrap(True)
             words.addWidget(name)
             words.addWidget(note)
+            if not caption:
+                note.hide()
             line.addWidget(marker)
             line.addLayout(words, 1)
             self._column.insertWidget(i, row)
@@ -788,16 +833,19 @@ class StepList(QWidget):
         return self._rows[i][3].property("tone")
 
     def set_step(self, i: int, *, state: str | None = None, caption: str | None = None,
-                 tone=None, title: str | None = None) -> None:
+                 tone=None, title: str | None = None, tip: str | None = None) -> None:
         """Change one step; `tone` sets the caption's ("ok", "warn"…), "" goes
         back to the state's own."""
         self._steps = None
-        _, marker, name, note = self._rows[i]
+        row, marker, name, note = self._rows[i]
+        if tip is not None:
+            row.setToolTip(tip)
         if state is not None:
             self._check(state)
             marker.set_state(state)
         if caption is not None:
             note.setText(caption)
+            note.setVisible(bool(caption))
         if title is not None:
             name.setText(title)
         if tone is not None:

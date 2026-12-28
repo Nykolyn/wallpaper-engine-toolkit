@@ -35,6 +35,7 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QHBoxLayout, QStackedLayout, QVBoxLayout, QWidget
 
 from .. import theme
+from ..engines.rotator.core import batch_span
 from ..engines.tracker import pick_primary
 from ..engines.wallpaper_meta import MetaCache
 from ..engines.wallpaper_timer import monitor_resolutions
@@ -98,10 +99,10 @@ def _folder_empty(reading: Reading, folder: str, target: str) -> CardText:
 
 
 def reserve_card(reading: Reading) -> CardText:
-    """RESERVE: folders in the reserve, and how many have remaining quota."""
+    """RESERVE: folders in the reserve, and how many are not shown in this cycle."""
     counts: ReserveCounts | None = reading.value
     if counts is not None:
-        caption = f"{fmt.count(counts.never_used)} with quota remaining"
+        caption = f"{fmt.count(counts.never_used)} not shown this cycle"
         if reading.error:
             return CardText(counts.folders, f"{caption} · last known", "lo", target="rotator")
         return CardText(counts.folders, caption, target="rotator")
@@ -295,13 +296,17 @@ def loop_sentence(reserve: Reading) -> str:
         if reserve.reason == "missing":
             return "The reserve folder was not found, so what the next run draws is not known."
         return "The reserve could not be counted, so what the next run draws is not known."
-    batch = fmt.count(min(counts.batch, counts.never_used))
-    available = fmt.count(counts.never_used)
+    if not counts.next_batch:
+        return "There is nothing to draw: the reserve is empty."
+    batch = batch_span(counts.next_batch, counts.next_most, fmt.count)
     if counts.will_reset:
-        return ("All wallpaper quotas are exhausted. The next run starts a new cycle "
-                f"and draws up to {fmt.count(counts.batch)} wallpapers.")
-    return (f"The next run draws {batch} from {available} wallpapers with quota remaining, "
-            "weighted by their remaining appearances.")
+        # Not shown and a new cycle all the same: a folder that cannot be moved.
+        which = " that could be moved" if counts.never_used else ""
+        return (f"Every wallpaper{which} has been shown. The next run begins a new cycle "
+                f"and draws {batch}.")
+    return (f"The next run draws {batch} wallpaper{'' if counts.next_most == 1 else 's'}; "
+            f"{fmt.count(counts.never_used)} {'is' if counts.never_used == 1 else 'are'} "
+            "not shown yet in this cycle.")
 
 
 # ---- what the rows and the monitors say ---------------------------------------------------
