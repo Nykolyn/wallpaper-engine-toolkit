@@ -747,7 +747,7 @@ class Held:
 
 
 def edits_of(runs) -> tuple:
-    path = TMP / f"order{time.monotonic_ns()}.json"
+    path = Path(tempfile.mkdtemp(dir=TMP)) / "multipliers.json"      # nobody else's
     held, said = Held(), []
     edits = MultiplierEdits(MultiplierStore(path), held, lambda tone, words: said.append(words))
     edits.refresh(runs)
