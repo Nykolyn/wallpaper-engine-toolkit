@@ -15,12 +15,12 @@ preview (`tools/kit_preview.py`).
 - shell: the frame — the title bar, the sidebar and its items, the page header.
 """
 from . import format
-from .base import Elided, Glyph, LiveDot, declare as declare_surface, label
+from .base import Elided, Glyph, LiveDot, PopupBox, declare as declare_surface, label
 from .buttons import (
     AccentButton, DangerButton, FavoritesButton, GhostButton, IconButton, LinkButton,
     SecondaryButton, button_pixmap, button_size, icon_button_pixmap,
 )
-from .cards import MonitorCard, MonitorView, StatCard, ToolTile
+from .cards import Badge, MonitorCard, MonitorView, StatCard, ToolTile
 from .chips import Chip, chip_pixmap, chip_size
 from .dialogs import (
     CheckGroup, CheckRow, ConfirmDialog, ConfirmResult, FormDialog, OverlayDialog,
@@ -32,6 +32,7 @@ from .panels import (
     ActivityLine, Callout, CardTitle, EmptyState, GlassPanel, IconDisc, MetricStrip, Overline,
     Rule, Spinner, StepList,
 )
+from .marks import state_pixmap
 from .paths import PathField
 from .progress import ProgressBar, ProgressRing
 from .selection import Checkbox, Pagination, SegmentedControl, Toggle, page_numbers
@@ -46,7 +47,7 @@ from .tables import (
     ListRow, ListRowDelegate, RowDelegate, RowList, SkeletonRows, Table, TableBar, TableFooter,
     TableHeader, TableModel, TableSummary, Thumb, buttons_width, disc_pixmap, paint_list_row,
     paint_spinner, paint_thumb,
-    CheckCell, MarkCell, TagsCell, ProgressCell, SpinCell,
+    CheckCell, MarkCell, StateCell, TagsCell, ProgressCell, SpinCell,
 )
 from .tags import TagPopup, TagSelect
 from .thumbgrid import ThumbGrid
@@ -55,7 +56,7 @@ from .toast import Toast, ToastHost
 
 __all__ = [
     "ICON_NAMES", "icon", "pixmap", "svg",
-    "Glyph", "Elided", "LiveDot", "declare_surface", "label", "format",
+    "Glyph", "Elided", "LiveDot", "PopupBox", "declare_surface", "label", "format",
     "AccentButton", "SecondaryButton", "DangerButton", "GhostButton", "IconButton", "LinkButton",
     "FavoritesButton",
     "button_pixmap", "button_size", "icon_button_pixmap",
@@ -66,11 +67,11 @@ __all__ = [
     "EmptyState", "StepList", "ActivityLine", "Spinner",
     "PathField", "TagSelect", "TagPopup", "BatchSplit",
     "ProgressBar", "ProgressRing",
-    "StatCard", "MonitorCard", "MonitorView", "ToolTile",
+    "StatCard", "MonitorCard", "MonitorView", "Badge", "ToolTile",
     "Table", "TableModel", "TableHeader", "RowDelegate", "Column", "Cell", "ChipCell", "Group",
     "ButtonCell", "ButtonsCell", "CellButton", "buttons_width", "BusyCell", "DiscCell",
     "disc_pixmap", "paint_spinner",
-    "MarkCell", "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
+    "MarkCell", "StateCell", "state_pixmap", "TagsCell", "CheckCell", "ProgressCell", "SpinCell",
     "TableBar", "TableSummary", "TableFooter", "ListRow", "ListRowDelegate", "RowList",
     "SkeletonRows",
     "paint_list_row", "Thumb", "paint_thumb", "ThumbGrid", "ThumbLoader",

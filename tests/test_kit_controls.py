@@ -188,6 +188,33 @@ for tone in ("neutral", "info", "warn", "danger", "ok"):
 check("GlassPanel takes its five tones, Callout its five",
       raises(lambda: GlassPanel(tone="purple"), KeyError)
       and raises(lambda: Callout("x", tone="purple"), KeyError))
+note = Callout(tone="danger")
+followed: list = []
+note.link_clicked.connect(followed.append)
+note.set_body("a < b.", [("again", "Try again"), ("open", "Open its folder")], below=True)
+check("a Callout's links stand in its words, which stay plain to whoever asks",
+      note.body() == "a < b." and "a &lt; b.<br>" in note._body.text()
+      and note._body.text().count("<a href=") == 2)
+note_host = Host()
+note_host.row.addWidget(note)
+note_host.show()
+note_host.activateWindow()
+wait(50)
+note._body.clearFocus()          # the host gave it to its only child
+unlit = note.grab().toImage()
+note._body.setFocus(Qt.TabFocusReason)
+QApplication.processEvents()
+check(f"the one the keyboard is at shows it ({note._body.selectedText()!r})",
+      note.grab().toImage() != unlit and note._body.selectedText() == "Try again")
+QTest.keyClick(note._body, Qt.Key_Return)
+QTest.keyClick(note._body, Qt.Key_Tab)
+QTest.keyClick(note._body, Qt.Key_Return)
+check(f"and are reached with Tab and pressed with Enter ({followed})", followed == ["again", "open"])
+note.set_tone("warn")
+note.set_body("Plain.")
+check("a tone can change, and the links go", note.tone() == "warn" and note._body.text() == "Plain."
+      and not note._body.textInteractionFlags() & Qt.LinksAccessibleByKeyboard)
+note_host.close()
 check("a state that is not one of the five is refused",
       raises(lambda: setattr(SecondaryButton("x"), "force_state", "active"), ValueError))
 

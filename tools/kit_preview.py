@@ -218,7 +218,7 @@ TYPE_SAMPLES = {
     "type.h2": "Tracker",
     "type.h3": "The four steps",
     "type.body": "Move 1 000 new folders in",
-    "type.bodySm": "Drawn at random from 8 204 never used",
+    "type.bodySm": "Drawn at random from 8 204 not shown",
     "type.label": "Verify after move",
     "type.labelStrong": "Move empties the source folder",
     "type.caption": "kept for 30 days",
@@ -841,20 +841,22 @@ def inputs_section() -> Section:
     return section
 
 
-def batch_split(favorites_share: int, multiplier_share: int, **counts) -> QWidget:
+def batch_split(favorites_share: int, multiplier_share: int, favorites: int = 4765,
+                multiplied: int = 295) -> QWidget:
     from app.engines.rotator.config import Config
-    from app.engines.rotator.core import split_batch
+    from app.engines.rotator.core import Tally, split_batch
     from app.ui.kit import BatchSplit
 
     config = Config(count=200, favorite_share=favorites_share, multiplier_share=multiplier_share)
-    pools = {"available": 38012, "favorites": 4765, "multiplied": 295, "both": 0, **counts}
+    tally = Tally({(False, "not", True): favorites, (True, "not", False): multiplied,
+                   (False, "not", False): 33000}, 0, 0)
     widget = BatchSplit()
     widget.setFixedSize(302, widget.sizeHint().height())
 
     def show(which: str = "favorite", value: int = favorites_share, unit: str = "percent") -> None:
         setattr(config, f"{which}_share", value)
         setattr(config, f"{which}_unit", unit)
-        widget.set_split(split_batch(config, **pools), config)
+        widget.set_split(split_batch(config, tally), config)
 
     widget.share_changed.connect(show)
     show()
@@ -1074,6 +1076,10 @@ def panels_section() -> Section:
     stopped.add_action(GhostButton("Skip", size="sm"))
     column.addWidget(stopped)
     column.addWidget(Callout("37 wallpapers created.", tone="ok"))
+    linked = Callout(tone="info")
+    linked.set_body("Run 65 ends this cycle with 90–95 wallpapers, not 200: the 90 left, and "
+                    "favorites.", [("new", "New cycle instead…")])
+    column.addWidget(linked)
     column.addWidget(Overline("MetricStrip, unruled"))
     column.addWidget(MetricStrip([(89, "new items seen"), (12, "subscribed", "info"),
                                   (4, "already had", "warn"), (2, "were yours", "ok")],
@@ -1374,13 +1380,13 @@ def cards_section() -> Section:
     section.body.addWidget(overline("StatCard — default · hover · loading · empty · a tone"))
     row = QHBoxLayout()
     row.setSpacing(14)
-    hovered = StatCard("Reserve", 33421, "8 204 never used", clickable=True)
+    hovered = StatCard("Reserve", 33421, "8 204 not shown", clickable=True)
     hovered.force_state = "hover"
-    loading = StatCard("Reserve", 33421, "8 204 never used")
+    loading = StatCard("Reserve", 33421, "8 204 not shown")
     loading.set_loading()
     linked = StatCard("Reserve", clickable=True)
     linked.set_empty("set the reserve folder in Settings", link=True)
-    for card in (StatCard("Reserve", 33421, "8 204 never used", clickable=True), hovered,
+    for card in (StatCard("Reserve", 33421, "8 204 not shown", clickable=True), hovered,
                  loading, StatCard("Duplicates set aside"),
                  StatCard("New since last review", 89, "from 12 authors · not reviewed",
                           tone="warn")):
@@ -1708,6 +1714,48 @@ def tables_section() -> Section:
     section.body.addWidget(acts_panel)
     section.hover_rows.append((acts_table, 0))
 
+    # How far each wallpaper is through the cycle (`StateCell`), its reset at the cell's end,
+    # and the filters by state in the line over the table (`TableSummary.set_items`).
+    section.body.addWidget(overline("StateCell and the filters over it — a filter on, one with the "
+                                    "keyboard · hovered row · button off · not counted yet"))
+    from app.ui.kit import StateCell
+    from app.ui.kit.buttons import StateToggle
+    reset = CellButton("reset", "refresh", "Reset this wallpaper")
+    waits = CellButton("reset", "refresh", "Waits for run 65", enabled=False)
+    cycle = [("Cedar Mist", StateCell("not", 0, "Not shown", "5 left")),
+             ("Lantern Alley Loop", StateCell("partly", 0.35, "Partly", "13 left", reset)),
+             ("Terminal Rain", StateCell("partly", 0.8, "Partly", "2 left", reset)),
+             ("Deep Blue Drift", StateCell("used", 1, "Used up", "0 left", reset)),
+             ("Quiet Harbor", StateCell("used", 1, "Used up", "0 left", waits)),
+             ("Moss Signal", StateCell("unknown", 0, "Counting", fmt.DASH))]
+    cycle_panel = GlassPanel(padding="none")
+    inside = QVBoxLayout(cycle_panel)
+    inside.setContentsMargins(0, 0, 0, 0)
+    inside.setSpacing(0)
+    counted = TableSummary()
+    counted.set_items([f"{fmt.count(34200)} folders", "14.7 TB"],
+                      [("not", "not", f"{fmt.count(21760)} not shown", "Show only these"),
+                       ("partly", "partly", "150 partly", "Show only these"),
+                       ("used", "used", f"{fmt.count(12290)} used up", "Show only these")])
+    counted.pick("not")
+    in_state(counted.findChildren(StateToggle)[1], "focus")
+    inside.addWidget(counted)
+    cycle_table = Table()
+    cycle_table.setModel(TableModel([Column("Folder", None, font="type.folder", tone="text.hi"),
+                                     Column("Remaining", 130)], cycle))
+    cycle_table.set_row_height(48)
+    cycle_table.setFixedHeight(cycle_table.horizontalHeader().sizeHint().height() + 6 * 48)
+    inside.addWidget(cycle_table)
+    uncounted = TableSummary()
+    uncounted.set_items([f"{fmt.count(34200)} folders", "14.7 TB"],
+                        [(state, "unknown", words, "Counting the cycle") for state, words in
+                         (("not", "not shown"), ("partly", "partly"), ("used", "used up"))])
+    uncounted.set_states_enabled(False)
+    inside.addWidget(uncounted)
+    cycle_panel.setFixedWidth(620)
+    section.body.addWidget(cycle_panel)
+    section.hover_rows.append((cycle_table, 1))
+
     section.body.addWidget(overline("ListRow — default · hover · selected · focus · disabled"))
     rows = QHBoxLayout()
     rows.setSpacing(14)
@@ -1956,7 +2004,7 @@ def confirm_neutral(parent=None, *, embedded: bool = False):
         parent, icon="rotator", embedded=embedded, confirm_text="Start rotation",
         steps=[("Close Wallpaper Engine", "it is showing on 2 monitors"),
                ("Return the previous batch to the reserve", "1 000 folders → W:\\wallpaper_reserve"),
-               ("Move 1 000 new folders in", "drawn at random from 8 204 never used"),
+               ("Move 1 000 new folders in", "drawn at random from 8 204 not shown"),
                ("Rebuild the playlist and start Wallpaper Engine again", "")])
 
 

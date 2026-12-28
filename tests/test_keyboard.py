@@ -95,6 +95,9 @@ def tab_round(start: QWidget, limit: int = 120) -> list[QWidget]:
     order: list[QWidget] = []
     for _ in range(limit):
         w = QApplication.focusWidget()
+        if order and w is order[-1] and isinstance(w, QLabel):
+            QTest.keyClick(w, Qt.Key_Tab)       # on to a Callout's next link
+            continue
         if w is None or w in order:
             break
         order.append(w)
@@ -227,10 +230,10 @@ check("every status hue reads at WCAG AA, 4.5:1, on glass: "
 # ---- motion off -------------------------------------------------------------------------------------------
 
 animations.ENABLED = False
-window.show_page("rotator", animate=False)
-window.load_fixture("running")
+window.show_page("creator", animate=False)
+window.load_fixture("building")
 settle(120)
-activity = window.pages["rotator"].findChildren(QWidget, options=Qt.FindChildrenRecursively)
+activity = window.pages["creator"].findChildren(QWidget, options=Qt.FindChildrenRecursively)
 lines = [w for w in activity if type(w).__name__ == "ActivityLine" and w.isVisible()]
 check("with Windows' animations off a spinner rests and its line says \"working\"",
       bool(lines) and all(line.shown_text().startswith("working") for line in lines))

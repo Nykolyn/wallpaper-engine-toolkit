@@ -230,6 +230,9 @@ check("so is a path typed into the empty field", chosen[-1] == str(there)
 field.setEnabled(False)
 check("a disabled PathField still draws", drawn(field))
 field.setEnabled(True)
+named = PathField(str(there), editable=False, name_only=True)
+check("a field can show the folder's own name, the path in its tool tip",
+      named.shown_text() == there.name and named.toolTip() == str(there) == named.path())
 readonly = PathField(str(there), editable=False)
 check("a read-only one has no button to change it", not readonly._change.isVisibleTo(readonly))
 
@@ -540,6 +543,12 @@ check("an active step's caption is in the accent, a pending one's title quieter"
 steps.set_step(2, state="failed", caption="Wallpaper Engine did not restart")
 check("a failed step's caption turns danger", steps.caption_tone(2) == "danger"
       and steps.caption(2) == "Wallpaper Engine did not restart")
+short = StepList([("Return",), ("Move", "", "pending")])
+tall = StepList([("Return", "x"), ("Move", "x", "pending")])
+check("steps without a caption are single lines, closer together",
+      short.sizeHint().height() + 20 < tall.sizeHint().height())
+short.set_step(0, tip="998 go back")
+check("and can say more in a tool tip", short._rows[0][0].toolTip() == "998 go back")
 steps.set_step(0, tone="warn")
 check("a caption can take a tone of its own", steps.caption_tone(0) == "warn")
 check("an unknown step state is refused",
@@ -913,6 +922,270 @@ check("and so does a mark", QToolTip.text() == "[protected]")
 QToolTip.hideText()
 check("the table draws them", drawn(acting))
 acting_host.close()
+
+
+# ---- a cell that shows a state of the cycle ---------------------------------------------------------
+
+from app.ui.kit import StateCell                                                  # noqa: E402
+
+RESET = CellButton("reset", "refresh", "Reset this wallpaper")
+STATE_ROWS = [("Cedar", StateCell("not", 0, "Not shown", "5 left")),
+              ("Lantern", StateCell("partly", 0.35, "Partly", "13 left", RESET)),
+              ("Drift", StateCell("used", 1, "Used up", "0 left", RESET)),
+              ("Signal", StateCell("unknown", 0, "Counting", "")),
+              ("Busy", StateCell("used", 1, "Used up", "0 left",
+                                 CellButton("reset", "refresh", "Waits for run 65", enabled=False)))]
+
+
+class States(TableModel):
+    def cell(self, item, column):
+        return item[column]
+
+
+check("a StateCell refuses a state the kit has no mark for",
+      raises(lambda: StateCell("half", 0, "Half", ""), ValueError))
+states = States([Column("Folder", None), Column("Remaining", 130)], STATE_ROWS)
+check("a screen reader hears its word and what is left",
+      [states.data(states.index(r, 1), Qt.AccessibleTextRole) for r in (1, 3)]
+      == ["Partly, 13 left", "Counting"])
+stated = Table()
+stated.setModel(states)
+stated.set_row_height(38)
+stated_host = Host(560, 640)
+stated_host.column.addWidget(stated)
+stated_host.show()
+QApplication.processEvents()
+state_left, state_width = stated.column_spans()[1]
+
+
+def reset_at(row: int) -> QPointF:
+    """The middle of the button at the cell's right end."""
+    return QPointF(state_left + state_width - theme.ICON_BUTTON["md"][0] / 2,
+                   stated.rowViewportPosition(row) + stated.rowHeight(row) / 2)
+
+
+check("its button is at the cell's right end, and only where there is one that is on",
+      [stated.action_at(reset_at(r)) for r in range(5)]
+      == [None, (1, 1, "reset"), (2, 1, "reset"), None, None])
+acted.clear()
+row_clicks.clear()
+stated.action_clicked.connect(lambda *a: acted.append(a))
+stated.clicked.connect(lambda index: row_clicks.append(index.row()))
+QTest.mouseClick(stated.viewport(), Qt.LeftButton, Qt.NoModifier, reset_at(1).toPoint())
+check("a click on it is its own and not the row's",
+      acted == [(1, 1, "reset")] and row_clicks == [] and stated.selected_items() == [])
+QTest.mouseClick(stated.viewport(), Qt.LeftButton, Qt.NoModifier,
+                 QPointF(state_left + 30, reset_at(1).y()).toPoint())
+check("a click on the words is the row's", acted == [(1, 1, "reset")] and row_clicks == [1])
+acted.clear()
+stated.setFocus()
+for r in range(5):
+    stated.setCurrentIndex(states.index(r, 0))
+    QTest.keyClick(stated, Qt.Key_R, Qt.ControlModifier)
+check("Ctrl+R presses the current row's, where there is one that is on",
+      acted == [(1, 1, "reset"), (2, 1, "reset")])
+stated.clearSelection()
+tip_at = reset_at(4).toPoint()
+QApplication.sendEvent(stated.viewport(), QHelpEvent(QEvent.ToolTip, tip_at,
+                                                     stated.viewport().mapToGlobal(tip_at)))
+check("its tool tip says what it does, or why it is off", QToolTip.text() == "Waits for run 65")
+QToolTip.hideText()
+stated._hover_to(-1)
+stated._set_hot_button(None)
+QApplication.processEvents()
+
+
+def ink(image: QImage, area: QRect) -> list[int]:
+    """The lines of `area` with something drawn on them."""
+    return [y for y in range(area.top(), area.bottom() + 1)
+            if len({image.pixel(x, y) for x in range(area.left(), area.right() + 1)}) > 1]
+
+
+def button_area(row: int) -> QRect:
+    side = theme.ICON_BUTTON["md"][0]
+    middle = reset_at(row).toPoint()
+    return QRect(middle.x() - side // 2, middle.y() - side // 2, side, side)
+
+
+rested = stated.viewport().grab().toImage()
+check("at rest the button is there to be seen, quiet as a row's buttons are",
+      ink(rested, button_area(1)) and stated.action_look(1, 1, RESET) == ("default", "text.lo"))
+stated._hover_to(1)
+stated._set_hot_button(stated.action_at(reset_at(1)))
+check("under the pointer it lights, with the hand",
+      stated.action_look(1, 1, RESET) == ("hover", None)
+      and stated.viewport().cursor().shape() == Qt.PointingHandCursor
+      and stated.viewport().grab().toImage().copy(button_area(1)) != rested.copy(button_area(1)))
+stated._hover_to(-1)
+stated._set_hot_button(None)
+for tall in (38, 250):
+    stated.set_row_height(tall)
+    QApplication.processEvents()
+    image = stated.viewport().grab().toImage()
+    area = QRect(round(state_left), stated.rowViewportPosition(1), round(state_width), tall)
+    lines = ink(image, area)
+    check(f"in a row {tall} px high it is drawn whole, about the middle ({lines[0] - area.top()}"
+          f"–{lines[-1] - area.top()})",
+          lines[0] >= area.top() + 3 and lines[-1] <= area.bottom() - 3
+          and abs((lines[0] + lines[-1]) / 2 - area.center().y()) <= 3
+          and stated.action_at(reset_at(1)) == (1, 1, "reset"))
+
+
+class Calls:
+    """A painter that writes down what is asked of it."""
+
+    def __init__(self, painter):
+        self._painter, self.made = painter, []
+
+    def __getattr__(self, name):
+        self.made.append(name)
+        return getattr(self._painter, name)
+
+
+def calls_for(value) -> list[str]:
+    model = States([Column("", 130)], [(value,)])
+    canvas = QImage(130, 38, QImage.Format_ARGB32_Premultiplied)
+    canvas.fill(Qt.transparent)
+    painter = QPainter(canvas)
+    calls = Calls(painter)
+    stated._delegate.begin(1.0)
+    stated._delegate._paint_whole(calls, QRect(0, 0, 130, 38), model, model.item_at(0), (value,),
+                                  [(0.0, 130.0)], None, None, False, None)
+    painter.end()
+    return calls.made
+
+
+check("cells without a state cost the calls they did",
+      [calls_for(v) for v in ("Plain", Cell("Name", sub="note"), ButtonsCell((SEND, MARK)))]
+      == [["setFont", "setPen", "drawText"], ["setFont", "setPen", "drawText"] * 2, ["drawPixmap"] * 2])
+check("and one with a state is two copies and two lines of words",
+      calls_for(STATE_ROWS[1][1])
+      == ["drawPixmap", "setFont", "setPen", "drawText", "setFont", "setPen", "drawText", "drawPixmap"])
+
+
+def words_middle(meta: str) -> float:
+    """How far down a 38 px cell the middle of a state's words is."""
+    model = States([Column("", 130)], [(StateCell("used", 1, "HHH", meta),)])
+    canvas = QImage(130, 38, QImage.Format_ARGB32_Premultiplied)
+    canvas.fill(Qt.transparent)
+    painter = QPainter(canvas)
+    stated._delegate.begin(1.0)
+    stated._delegate._paint_whole(painter, QRect(0, 0, 130, 38), model, model.item_at(0),
+                                  model.item_at(0), [(0.0, 130.0)], None, None, False, None)
+    painter.end()
+    lines = ink(canvas, QRect(theme.STATE_MARK + theme.STATE_GAP, 0, 100, 38))
+    return (lines[0] + lines[-1]) / 2
+
+
+check(f"a state with no second line has its word in the middle ({words_middle('')})",
+      abs(words_middle("") - 18.5) <= 2 and abs(words_middle("") - words_middle("HHH")) <= 2)
+stated_host.close()
+
+
+# ---- the filters by state in the line over a table --------------------------------------------------
+
+strip = TableSummary(["34 200 folders", "8 204 never used", "14.7 TB"])
+strip_host = Host(1000, 160)
+strip_host.column.addWidget(strip)
+strip_host.show()
+strip_host.activateWindow()
+QApplication.processEvents()
+plain_strip = strip.grab().toImage()
+plain_height = strip.sizeHint().height()
+FILTERS = [("not", "not", "21 760 not shown", "Show only these"),
+           ("partly", "partly", "150 partly", "Show only these"),
+           ("used", "used", "12 290 used up", "Show only these")]
+picks: list = []
+strip.state_picked.connect(picks.append)
+strip.set_items(["34 200 folders", "14.7 TB"], FILTERS)
+QApplication.processEvents()
+from app.ui.kit.buttons import StateToggle                                        # noqa: E402
+
+toggles = sorted(strip.findChildren(StateToggle), key=lambda b: b.x())
+facts = [w for w in strip._labels if not w.isHidden()]
+check("the filters stand after the headline and before the other facts",
+      [b.text() for b in toggles] == [f[2] for f in FILTERS]
+      and facts[0].geometry().right() < toggles[0].x()
+      and toggles[-1].geometry().right() < facts[1].x() and strip.items() == ["34 200 folders", "14.7 TB"])
+check("which end where the table's cells do",
+      facts[1].geometry().right() + 1 == strip.width() - theme.TABLE_PAD
+      and facts[1].contentsMargins().right() == 0)
+check("each says what it does, and none is picked", all(b.toolTip() == "Show only these" for b in toggles)
+      and strip.picked() == "" and picks == [])
+QTest.mouseClick(toggles[0], Qt.LeftButton)
+check("a click picks one", strip.picked() == "not" and picks == ["not"] and toggles[0].isChecked())
+QTest.mouseClick(toggles[2], Qt.LeftButton)
+check("another takes its place", strip.picked() == "used" and picks == ["not", "used"]
+      and [b.isChecked() for b in toggles] == [False, False, True])
+QTest.mouseClick(toggles[2], Qt.LeftButton)
+check("and a second click clears it", strip.picked() == "" and picks == ["not", "used", ""]
+      and not any(b.isChecked() for b in toggles))
+picks.clear()
+strip.pick("partly")
+strip.pick("partly")
+check("a page can pick one too, said once", picks == ["partly"] and strip.picked() == "partly"
+      and toggles[1].isChecked())
+check("but not one that is not there", raises(lambda: strip.pick("half"), KeyError))
+strip.set_items(["34 200 folders", "14.7 TB"], [(k, s, t + "!", tip) for k, s, t, tip in FILTERS])
+check("new counts keep the pick, and the very buttons", strip.picked() == "partly" and picks == ["partly"]
+      and toggles[1].isChecked() and toggles[1].text() == "150 partly!")
+toggles[0].setFocus(Qt.TabFocusReason)
+order = []
+for _ in toggles:
+    order.append(QApplication.focusWidget())
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Tab)
+check("Tab goes through them in order", order == toggles)
+toggles[0].setFocus(Qt.TabFocusReason)
+QApplication.processEvents()
+around = QRect(toggles[0].mapTo(strip_host, toggles[0].rect().topLeft()), toggles[0].size()).adjusted(-2, -2, 2, 2)
+ringed = strip_host.grab().toImage().copy(around)
+check("with the ring round the one that has the keyboard", toggles[0].focus_visible())
+picks.clear()
+QTest.keyClick(toggles[0], Qt.Key_Space)
+QTest.keyClick(toggles[0], Qt.Key_Space)
+check("and Space presses it, and presses it off", picks == ["not", ""])
+toggles[0].clearFocus()
+QApplication.processEvents()
+bare_edge = strip_host.grab().toImage().copy(around)
+check("a ring drawn outside the button, not cut by the line",
+      all(ringed.pixel(around.width() // 2, y) != bare_edge.pixel(around.width() // 2, y)
+          for y in (0, around.height() - 1)))
+strip.pick("used")
+strip.set_states_enabled(False)
+picks.clear()
+
+
+def strength(button) -> int:
+    """The alpha of the strongest pixel of its mark."""
+    mark = button._glyph(theme.color("text.mid")).toImage()
+    return max(mark.pixelColor(x, y).alpha() for x in range(mark.width())
+               for y in range(mark.height()))
+
+
+wait_for(lambda: False, 300)            # the fill has eased in
+check("switched off, the one that is on still looks on",
+      toggles[0].grab().toImage().pixelColor(4, 12)
+      != toggles[2].grab().toImage().pixelColor(4, 12))
+dimmed = strength(toggles[0])
+strip.set_states_enabled(True)
+check(f"and its mark is dimmed as its words are ({dimmed} of {strength(toggles[0])})",
+      dimmed < 0.5 * strength(toggles[0]))
+strip.set_states_enabled(False)
+QTest.mouseClick(toggles[0], Qt.LeftButton)
+check("switched off together they take no click", picks == [] and not any(b.isEnabled() for b in toggles))
+strip.set_items(["—"], [("not", "unknown", "not shown", "Counting"), ("used", "unknown", "used up", "Counting")])
+check("and stay off through new items", [b.isEnabled() for b in toggles] == [False] * 3
+      and [b.isHidden() for b in toggles] == [False, False, True] and strip.picked() == "used")
+strip.set_states_enabled(True)
+check("until switched on", toggles[0].isEnabled())
+picks.clear()
+strip.set_items(["34 200 folders", "8 204 never used", "14.7 TB"])
+strip.setFocus()
+QApplication.processEvents()
+check("a pick whose filter goes away is cleared, and said", strip.picked() == "" and picks == [""])
+check("without filters the line is the line it was",
+      strip.sizeHint().height() == plain_height and strip.grab().toImage() == plain_strip)
+strip_host.close()
 
 
 # ---- thumbnails: local previews ----------------------------------------------------------------------

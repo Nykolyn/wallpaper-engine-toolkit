@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from ... import animations, theme
 from . import icons
 from .base import (
-    NBSP, Caster, Fade, Interactive, elevation_margins, follow, grouped, repolish, token,
+    NBSP, Caster, Fade, Interactive, PopupBox, follow, grouped, repolish, token,
 )
 
 def _ring_margins() -> QMargins:
@@ -609,28 +609,14 @@ class _RowList(QListView):
         event.accept()
 
 
-class DropdownPopup(Caster, QWidget):
-    """A Dropdown's open list: surface.popup over elev.3, a hairline edge and
-    the sheen, 4 px inside, rows at r.sm.
-
-    It is a window of its own, with room round it for its shadow, which it
-    draws itself. `embedded=True` makes it an ordinary child instead, whose
-    shadow its surface draws — how the kit preview shows it open.
-    """
+class DropdownPopup(PopupBox):
+    """A Dropdown's open list, 4 px inside, rows at r.sm."""
 
     def __init__(self, dropdown: Dropdown, *, embedded: bool = False,
                  parent: QWidget | None = None):
-        flags = (Qt.Widget if embedded
-                 else Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-        QWidget.__init__(self, parent if embedded else dropdown, flags)
+        super().__init__(dropdown, embedded=embedded, parent=parent)
         self.dropdown = dropdown
-        self._embedded = embedded
         self._hot = -1
-        if not embedded:
-            self.setAttribute(Qt.WA_TranslucentBackground)
-            # a click outside closes the list, and is not replayed onto the
-            # Dropdown, which would open it again
-            self.setAttribute(Qt.WA_NoMouseReplay)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self._rows = _RowList(self)
         self._rows.setModel(dropdown.model())
@@ -658,12 +644,6 @@ class DropdownPopup(Caster, QWidget):
 
     # -- size and place
 
-    def _window_margins(self) -> QMargins:
-        if self._embedded:
-            return QMargins()
-        left, top, right, bottom = theme.shadow_reach("elev.3")
-        return QMargins(left, top, right, bottom)
-
     def _rows_size(self) -> QSize:
         d = self.dropdown
         body, mono = QFontMetricsF(theme.font("type.bodySm")), QFontMetricsF(theme.font("type.monoSm"))
@@ -685,11 +665,6 @@ class DropdownPopup(Caster, QWidget):
         if scrolls:
             width += self._rows.verticalScrollBar().sizeHint().width()
         return QSize(max(round(width) + 1, inner), max(height, 1))
-
-    def box(self) -> QRectF:
-        """The list's box inside the window, without the room for its shadow."""
-        m = self._window_margins()
-        return QRectF(self.rect()).adjusted(m.left(), m.top(), -m.right(), -m.bottom())
 
     def open_for(self, dropdown: Dropdown) -> None:
         """Place the list under the Dropdown (over it, if the screen ends
@@ -723,27 +698,3 @@ class DropdownPopup(Caster, QWidget):
         super().hideEvent(event)
         if not self._embedded:
             self.dropdown.hidePopup()
-
-    # -- painting
-
-    def outside_margins(self) -> QMargins:
-        return elevation_margins("elev.3") if self._embedded else QMargins()
-
-    def paint_outside(self, painter: QPainter) -> None:
-        theme.paint_shadow(painter, QRectF(self.rect()), "elev.3", theme.R_ROW)
-
-    def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
-        follow(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        box = self.box()
-        if not self._embedded:
-            theme.paint_shadow(painter, box, "elev.3", theme.R_ROW)
-        path = QPainterPath()
-        path.addRoundedRect(box, theme.R_ROW, theme.R_ROW)
-        painter.fillPath(path, theme.color("surface.popup"))
-        theme.paint_sheen(painter, box, theme.R_ROW, "elev.3")
-        painter.setPen(QPen(theme.color("border.control"), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5),
-                                theme.R_ROW - 0.5, theme.R_ROW - 0.5)

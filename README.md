@@ -16,8 +16,8 @@ monitors and the newest log lines](docs/images/overview.png)
 
 | Page | What it does |
 |---|---|
-| **[Rotator](docs/rotator.md)** | Selects distinct wallpapers by their remaining multiplier quotas, moves them between a reserve and `myprojects`, and rebuilds Wallpaper Engine's playlist. Each batch keeps a share for your favorites and for those with a Multiplier. |
-| **[Tracker](docs/tracker.md)** | Reports how far Wallpaper Engine has got through the active playlist — `112/208` — and lets you edit Multiplier while seeing the reserve-cycle Remaining quota. A heart shows and changes each wallpaper's favorite: Steam's own for a Workshop wallpaper, the Toolkit's for a local copy. |
+| **[Rotator](docs/rotator.md)** | Moves a batch of wallpapers at a time between a reserve and `myprojects`, each once per cycle or as often as its Multiplier says, and rebuilds Wallpaper Engine's playlist. Shows how far the cycle is, and can start it over. Each batch keeps a share for your favorites and for those with a Multiplier. |
+| **[Tracker](docs/tracker.md)** | Reports how far Wallpaper Engine has got through the active playlist — `112/208` — and lets you change a wallpaper's Multiplier and see how many times the Rotator can still draw it. A heart shows and changes each wallpaper's favorite: Steam's own for a Workshop wallpaper, the Toolkit's for a local copy. |
 | **[Review](docs/review.md)** | Groups the week's new wallpapers by author, says what each has published since you last looked, and opens a gallery to subscribe from. |
 | **[Creator](docs/creator.md)** | Turns video clips into Wallpaper Engine projects, rendering each preview from the video itself. |
 | **[Cleaner](docs/cleaner.md)** | Finds downloaded Workshop wallpapers whose Steam records are unavailable; opens their folders, recycles them or keeps verified copies in the reserve. |
@@ -27,11 +27,11 @@ monitors and the newest log lines](docs/images/overview.png)
 
 **[Full documentation →](docs/)**
 
-Multiplier replaces physical copies used to increase rotation chances. The
-default is 1; each successful selection spends one appearance, and a reserve
-cycle resets after all eligible quotas are exhausted. Tracker and Rotator share
-the editable value. Consolidating existing physical copies is a separate,
-one-time manual operation; the application does not provide a migration tool.
+A wallpaper's **Multiplier** says how many times it may be drawn in one cycle. It is
+1 unless you change it, in the Rotator or the Tracker, and it replaces the physical
+copies once used for that. A new cycle begins when every wallpaper has been shown, or
+when you start one. Consolidating existing physical copies is a separate, one-time
+manual operation; the application does not provide a migration tool.
 
 ## Install
 

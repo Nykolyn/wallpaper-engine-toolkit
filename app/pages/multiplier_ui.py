@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
-from ..engines.multipliers import MultiplierStore
+from ..engines.multipliers import CycleLost, MultiplierStore
 from ..engines.rotator.config import read_runs
 from ..ui.kit.tables import Cell, SelectCell
 
@@ -15,84 +15,173 @@ def multiplier_cell(usage, name: str, *, enabled: bool = True) -> SelectCell | C
 
 
 class MultiplierEdits(QObject):
+    """One page's side of the store. What it knows is worked out on a thread, from
+    all runs of the cycle, and told by `updated`: a QuotaUsage, or None while
+    nothing is known of the cycle. `lost` then says that its first run is gone and
+    the Multipliers themselves are still good. The very object told before means
+    that only `pending` changed.
+
+    Only the newest request's answer is taken: another was worked out from an older
+    file or history. What it knew is not lost either, for once nothing is under way
+    everything is read again."""
+
     changed = Signal(str, int)
     updated = Signal(object)
+    was_reset = Signal()                # after `updated` with what it left
 
     def __init__(self, store, offload, say, parent=None):
         super().__init__(parent)
         self.store = store
         self._offload, self._say = offload, say
         self.runs = []
+        self.usage = None
         self.pending: set[str] = set()
+        self.resetting = False
         self.ready = False
-        self._generation = 0
+        self.lost = False
+        self.tell_lost = True           # off while the history itself cannot be read
+        self._newest = self._out = 0    # the last request's number, how many are under way
+        self._overtaken = False
+        self._own_runs = False          # `refresh` was given them, and reads no file
         self._problem = ""
 
-    def _snapshot(self) -> None:
+    @staticmethod
+    def _saved_runs() -> list:
         try:
-            usage = self.store.usage(self.runs) if self.store is not None else None
-        except Exception as err:  # noqa: BLE001 — damaged metadata disables edits
-            self.ready = False
-            self._failed(err)
-            usage = None
-        self.updated.emit(usage)
+            return read_runs()
+        except FileNotFoundError:
+            return []
 
-    def _failed(self, error) -> None:
-        problem = str(error)
+    @staticmethod
+    def _use(store, runs):
+        """The usage, or the CycleLost that says there is none."""
+        try:
+            return store.usage(runs)
+        except CycleLost as err:
+            return err
+
+    def _take(self, usage) -> None:
+        self.lost = isinstance(usage, CycleLost)
+        self.usage = None if self.lost else usage
+        if self.lost and self.tell_lost:
+            self._failed("The cycle cannot be counted: its first run is no longer in the history. "
+                         "Start a new cycle on the Rotator page.", "warn")
+        else:
+            self._problem = ""
+        self.updated.emit(self.usage)
+
+    def _failed(self, problem: str, tone: str = "danger") -> None:
         if problem != self._problem:
-            self._say("danger", f"Multipliers could not be read: {problem}")
+            self._say(tone, problem)
         self._problem = problem
 
+    def _ask(self, work, then) -> None:
+        """`then(result, newest)` once `work` is done."""
+        self._newest += 1
+        self._out += 1
+        number = self._newest
+
+        def done(result) -> None:
+            self._out -= 1
+            newest = number == self._newest
+            self._overtaken |= not newest
+            then(result, newest)
+            if self._overtaken and not self._out:
+                self.refresh(self.runs if self._own_runs else None)
+
+        self._offload.run(work, done)
+
     def refresh(self, runs=None) -> None:
-        self._generation += 1
-        generation = self._generation
+        self._own_runs = runs is not None
         if runs is not None:
             self.runs = list(runs)
-        if self.store is not None and self.ready:
-            self._snapshot()
+        if not self._out:
+            self._overtaken = False     # this one sees all that was written
 
         def read():
-            if runs is not None:
-                found = list(runs)
-            else:
-                try:
-                    found = read_runs()
-                except FileNotFoundError:
-                    found = []
+            found = list(runs) if runs is not None else self._saved_runs()
             store = self.store or MultiplierStore()
             store.reload()
-            return store, found
+            return store, found, self._use(store, found)
 
-        def done(result):
-            if generation != self._generation:
+        def done(result, newest):
+            if not newest:
                 return
             if isinstance(result, Exception):
-                self.ready = False
+                self.ready = self.lost = False
+                self.usage = None
                 self.updated.emit(None)
-                self._failed(result)
+                self._failed(f"Multipliers could not be read: {result}")
                 return
-            self.store, self.runs = result
+            self.store, self.runs, usage = result
             self.ready = True
-            self._problem = ""
-            self._snapshot()
+            self._take(usage)
 
-        self._offload.run(read, done)
+        self._ask(read, done)
 
     def set(self, name: str, value: int) -> None:
         if name in self.pending or not self.ready:
             return
         self.pending.add(name)
-        self._snapshot()
+        self.updated.emit(self.usage)
+        store, runs = self.store, self.runs
 
-        def done(result):
+        def write():
+            store.set_multiplier(name, value)
+            return self._use(store, runs)
+
+        def done(result, newest):
             self.pending.discard(name)
-            self._snapshot()
-            if isinstance(result, Exception):
-                self._say("danger", f"Multiplier for {name} could not be saved: {result}")
+            saved = isinstance(result, CycleLost) or not isinstance(result, Exception)
+            if saved and newest:
+                self._take(result)
             else:
+                self.updated.emit(self.usage)
+            if saved:
                 self.changed.emit(name, value)
+            else:
+                self._say("danger", f"Multiplier for {name} could not be saved: {result}")
 
-        self._offload.run(lambda: self.store.set_multiplier(name, value), done)
+        self._ask(write, done)
+
+    def reset(self, words: str, names: list[str] | None = None, *, ordinary: bool = False,
+              multiplied: bool = False) -> None:
+        """Give `names`, or every wallpaper of the kinds given, their whole Multiplier back
+        in this cycle; both kinds are a new one. `words` say so once it is saved."""
+        if self.resetting:
+            return
+        self.resetting = True
+
+        def write():
+            store, runs = self.store or MultiplierStore(), self._saved_runs()
+            if self.runs and not runs:      # counted from nothing, all of them would be new
+                raise OSError("history.json is missing")
+            if ordinary and multiplied:
+                store.new_cycle(runs)
+                return store, runs, True, self._use(store, runs)
+            wanted = names
+            if wanted is None:
+                store.reload()
+                wanted = store.usage(runs).resettable(ordinary=ordinary, multiplied=multiplied)
+            return store, runs, store.reset(runs, wanted) > 0, self._use(store, runs)
+
+        def done(result, newest):
+            self.resetting = False
+            if isinstance(result, Exception):
+                self.updated.emit(self.usage)
+                self._say("danger", f"The reset could not be saved: {result}")
+                return
+            self.store, self.runs, changed, usage = result
+            self.ready = True
+            if newest:
+                self._take(usage)
+            else:
+                self.updated.emit(self.usage)
+            if changed:
+                self._say("ok", words)
+            self.was_reset.emit()
+
+        self._ask(write, done)
 
 
 class FixtureQuota:
@@ -104,3 +193,6 @@ class FixtureQuota:
 
     def remaining(self, name: str) -> int:
         return max(self.multiplier(name) - self.counts.get(name, 0), 0)
+
+    def shown(self, name: str) -> bool:
+        return self.counts.get(name, 0) > 0

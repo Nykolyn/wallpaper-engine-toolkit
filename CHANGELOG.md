@@ -6,11 +6,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-12-28
+
+### Added
+
+- **The Rotator shows how far through your library it is.** **This cycle**, at the top
+  of the page, says how many wallpapers have been shown of all and at least how many
+  more runs it takes, and counts ordinary wallpapers, those with a Multiplier and
+  favorites apart. In Reserve and Current every wallpaper is marked *Not shown*, *Partly* or
+  *Used up* beside how many times it is left, and the counts over the table show only
+  the ones in that state. This replaces the **New** mark.
+- **You can start any of it over.** **Reset…** resets the ordinary wallpapers, those with
+  a Multiplier, or both, which begins a new cycle; it shows what changes before you
+  agree. A button in a wallpaper's row, or Ctrl+R, resets that one alone. No folder
+  moves, and Multipliers, favorites and the run history stay.
+- **The page says when the next run is not an ordinary one**: the last of the cycle and
+  how many wallpapers it brings, a short one, or the first of a new cycle. **New cycle
+  instead…** beside it is there if you would rather have a full batch. The question
+  before the run says the same.
+
 ### Changed
 
+- **What has not been shown comes first.** The shares of a batch kept for favorites and
+  for wallpapers with a Multiplier take the ones not shown in this cycle before any
+  other, then any of the others with equal chances. Once all favorites have been shown,
+  their share goes on bringing favorites back, also used-up ones.
+- **A cycle ends when every wallpaper has been shown**, not when every Multiplier has
+  run out. A few wallpapers with a very large Multiplier could keep it open for hundreds
+  of runs of almost nothing. A folder that cannot be moved no longer holds it open
+  either.
+- **Overview and the tray's "Playlist finished" say how many wallpapers are not shown
+  yet** in this cycle, and how many the next run brings.
+- **The Rotator's Next run takes less room.** The two folders share a line, with the whole
+  path in the tool tip, and the run's steps are short, with the details in theirs.
 - **The desktop widget is calm again.** Its glass is plain and dark for every wallpaper
   and nothing in it moves; only the heart, full or hollow, says whether the wallpaper
   is a favorite, and it alone is animated when you change it.
+
+### Fixed
+
+- **The numbers in Split of the batch are visible again.** In 4.12.0 the two fields
+  beside Favorites and With a Multiplier looked empty, though they held their numbers.
 
 ## [4.12.0] - 2026-12-23
 
@@ -2212,7 +2248,8 @@ restructured yet; the tabs keep their layout and take on the new look.
   was right for one library and wrong for every other. Nothing is tagged now
   unless you ask for it.
 
-[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.12.0...HEAD
+[Unreleased]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.13.0...HEAD
+[4.13.0]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.12.0...v4.13.0
 [4.12.0]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.9...v4.12.0
 [4.11.9]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.8...v4.11.9
 [4.11.8]: https://github.com/Nykolyn/wallpaper-engine-toolkit/compare/v4.11.7...v4.11.8

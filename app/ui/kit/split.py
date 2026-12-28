@@ -259,8 +259,7 @@ class _Field(SpinBox):
 
     def __init__(self):
         super().__init__(maximum=100)
-        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.setProperty("bare", True)          # the stylesheet's padding without the arrows
+        self.setProperty("bare", True)          # the stylesheet hides the arrows
         self.setAlignment(Qt.AlignCenter)
         self.setCorrectionMode(QAbstractSpinBox.CorrectToNearestValue)
 
@@ -278,8 +277,7 @@ class _Field(SpinBox):
 
 
 class _Share(QWidget):
-    """One share: its name and what there is to draw from, the field, the unit,
-    and what it comes to."""
+    """One share: its name, the field, the unit and what it comes to."""
 
     def __init__(self, which: str):
         super().__init__()
@@ -352,7 +350,8 @@ class BatchSplit(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(theme.SPLIT_GAP)
-        column.addWidget(Overline("Split of the batch"))
+        self._title = Overline("Split of the batch")
+        column.addWidget(self._title)
         self.bar = _Bar()
         self.bar.pulled.connect(self._pulled)
         self.bar.stepped.connect(self._stepped)
@@ -361,6 +360,7 @@ class BatchSplit(QWidget):
         column.addWidget(self.bar)
         self._asked: dict[str, tuple[int, str]] = {}
         self._split: Split | None = None
+        self._size = 1              # Folders per run, which the shares are of
         self._rows = {which: _Share(which) for which in SHARES}
         for which, row in self._rows.items():
             column.addWidget(row)
@@ -375,7 +375,7 @@ class BatchSplit(QWidget):
         made from. Not `counted`: nobody has looked at the folders yet, so nothing
         is said of what there is. `problem`: the favorites cannot be read."""
         self._split = split
-        batch = max(1, split.batch)
+        batch = self._size = max(1, config.count)
         self._asked = {which: (getattr(config, f"{which}_share"), getattr(config, f"{which}_unit"))
                        for which in SHARES}
         longest = fmt.count(max(batch, *(value for value, _ in self._asked.values())))
@@ -391,34 +391,41 @@ class BatchSplit(QWidget):
 
         caption, warns = self._favorites_caption(split, problem) if counted else ("", False)
         self._rows[FAVORITE].show_outcome(f"= {fmt.count(split.favorites)}", caption, warns)
-        caption, warns = self._multiplied_caption(split) if counted else ("", False)
+        caption, warns = self._multiplied_caption(split, batch - split.favorites) if counted else ("", False)
         sure = split.multiplied == split.multiplied_most
         self._rows[MULTIPLIER].show_outcome(
             f"{'=' if sure else '≥'} {fmt.count(split.multiplied)}", caption, warns)
 
         end = (batch - min(split.multiplied_asked, batch - split.favorites)) / batch
-        rest = ("" if sure else "up to ") + fmt.count(split.rest)
+        most = split.batch_most - split.favorites - split.multiplied
+        rest = rest_size(split)
         self.bar.go((min(split.favorites_asked / batch, end), end,
                      split.favorites / batch, (batch - split.multiplied) / batch),
-                    (f"{rest} from the rest", rest) if split.rest else ("", ""))
+                    (f"{rest} from the rest", rest) if most and counted else ("", ""))
 
     @staticmethod
     def _favorites_caption(split: Split, problem: bool) -> tuple[str, bool]:
         if problem:
             return "cannot be read", True
         if split.favorites == split.favorites_asked:
-            return f"{fmt.count(split.favorites_ready)} with quota", False
-        return _left(split.favorites_ready), True
+            return "", False
+        ready = split.favorites_ready
+        return f"only {fmt.count(ready)} in reserve" if ready else "none in reserve", True
 
     @staticmethod
-    def _multiplied_caption(split: Split) -> tuple[str, bool]:
-        room = split.batch - split.favorites
+    def _multiplied_caption(split: Split, room: int) -> tuple[str, bool]:
         most = split.multiplied_most
         if most == split.multiplied_asked:
-            return f"{fmt.count(split.multiplied_ready)} with quota", False
+            return "", False
         if most == room:
             return (f"room for {fmt.count(room)} only" if room else "no room left"), True
-        return _left(split.multiplied_ready), True
+        ready = split.multiplied_ready
+        return f"only {fmt.count(ready)} left" if ready else "no Remaining left", True
+
+    def set_low(self, on: bool) -> None:
+        """In a low window it is closer together, and without its title."""
+        self._title.setVisible(not on)
+        self.layout().setSpacing(theme.SPLIT_GAP_LOW if on else theme.SPLIT_GAP)
 
     def dragging(self) -> bool:
         return self.bar.held is not None
@@ -455,7 +462,7 @@ class BatchSplit(QWidget):
         """The same number of wallpapers in the other unit; when that is no whole
         percent, the next one above."""
         value, old = self._asked[which]
-        batch = max(1, self._split.batch)
+        batch = self._size
         wanted = share_size(value, old, batch)
         if unit == "percent":
             wanted = next(p for p in range(101) if share_size(p, unit, batch) >= wanted)
@@ -463,12 +470,12 @@ class BatchSplit(QWidget):
 
     def _reach(self, which: str) -> int:
         """How far an edge can go, in its unit: the Multiplier's to the favorites."""
-        batch = max(1, self._split.batch)
+        batch = self._size
         room = batch if which == FAVORITE else batch - self._split.favorites
         return 100 * room // batch if self._asked[which][1] == "percent" else room
 
     def _pulled(self, which: str, at: float) -> None:
-        whole = 100 if self._asked[which][1] == "percent" else max(1, self._split.batch)
+        whole = 100 if self._asked[which][1] == "percent" else self._size
         share = at if which == FAVORITE else 1 - at
         self._ask(which, min(int(share * whole + 0.5), self._reach(which)))
 
@@ -497,5 +504,10 @@ class BatchSplit(QWidget):
             super().keyPressEvent(event)
 
 
-def _left(ready: int) -> str:
-    return f"only {fmt.count(ready)} left" if ready else "none with quota"
+def rest_size(split: Split) -> str:
+    """How many the shares leave to the rest: `160`, `50–55`, or `up to 168` where
+    that depends on which favorites are drawn."""
+    least, most = split.rest, split.batch_most - split.favorites - split.multiplied
+    if split.multiplied != split.multiplied_most:
+        return f"up to {fmt.count(most)}"
+    return fmt.count(most) if least == most else f"{fmt.count(least)}–{fmt.count(most)}"

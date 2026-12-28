@@ -12,6 +12,9 @@ small. So the field has the design's four looks:
 - **invalid**: the edge and glyph in danger, and "folder not found" under it;
 - **disabled**: all of it at 45 %.
 
+With `name_only` the folder's own name stands for the path, which its tool tip
+has whole.
+
 It is also a drop target: a folder dragged from Explorer onto it is taken.
 
 `kind="file"` makes it hold one file instead (Wallpaper Engine's config.json):
@@ -127,8 +130,9 @@ class PathField(Interactive, Caster, QWidget):
     def __init__(self, path: str = "", parent: QWidget | None = None, *,
                  placeholder: str = "Choose a folder", editable: bool = True,
                  dialog_title: str = "Choose a folder", kind: str = "folder",
-                 file_filter: str = ""):
+                 file_filter: str = "", name_only: bool = False):
         QWidget.__init__(self, parent)
+        self._name_only = name_only
         if kind not in PATH_KINDS:
             raise ValueError(f"no path kind {kind!r}; there are {', '.join(PATH_KINDS)}")
         self._kind = kind
@@ -163,6 +167,11 @@ class PathField(Interactive, Caster, QWidget):
 
     def path(self) -> str:
         return self._path
+
+    def shown_text(self) -> str:
+        """The path as drawn, before it is cut to the room there is."""
+        return os.path.basename(os.path.normpath(self._path)) or self._path \
+            if self._name_only and self._path else self._path
 
     def kind(self) -> str:
         """"folder" or "file": what the field holds."""
@@ -376,7 +385,8 @@ class PathField(Interactive, Caster, QWidget):
         if self._path:
             left, right = self._text_left(), self._text_right()
             font = theme.font("type.monoSm")
-            text = QFontMetricsF(font).elidedText(self._path, Qt.ElideLeft, max(0.0, right - left))
+            text = QFontMetricsF(font).elidedText(self.shown_text(), Qt.ElideLeft,
+                                                  max(0.0, right - left))
             painter.setFont(font)
             painter.setPen(theme.color("text.body"))
             painter.drawText(QRectF(left, box.top(), right - left, box.height()),

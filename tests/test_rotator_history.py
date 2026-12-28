@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.engines import steam_paths                            # noqa: E402
+from app.engines.multipliers import MultiplierStore           # noqa: E402
 from app.engines.rotator import config as rc                  # noqa: E402
 from app.engines.rotator.config import Config, History, RunRecord   # noqa: E402
 from app.engines.rotator.core import Rotator                   # noqa: E402
@@ -85,8 +86,8 @@ check("and the notice says what happened and from where",
 h.add(run(3))
 check("the next rotation adds to it instead of starting over",
       stored_runs() == ["run00003", "run00002", "run00001"])
-check("and what it avoids repeating still includes the older runs",
-      {"folder-1", "folder-2", "folder-3"} <= h.used_set())
+check("and the older runs still count as shown", all(
+    MultiplierStore().usage(h.runs).shown(name) for name in ("folder-1", "folder-2", "folder-3")))
 
 # ---- the file cannot be read ------------------------------------------------------
 

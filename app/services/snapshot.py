@@ -5,9 +5,9 @@ hard disk, which is never done on the GUI thread (REDESIGN_PLAN §2.4). So the
 numbers are worked out on a thread of their own, kept in memory, and handed
 out as they were last read:
 
-- `RESERVE` — folders in the reserve, how many were never used (what the
-  next run draws from), and whether the next run resets the history. This is
-  `Rotator.preview()`, run on the worker.
+- `RESERVE` — folders in the reserve, how many are not shown yet in this
+  cycle, how many the next run draws and whether it begins a new cycle. This
+  is `Rotator.preview()`, run on the worker.
 - `ROTATION` — folders in myprojects, the `[protected]` ones apart, and how
   many rotations moved in today.
 - `LAST_RUN` — the last rotation: its number, when, and how it ended, from
@@ -23,8 +23,8 @@ if the last try failed — in which case the value is the one read before, so
 the UI can say "last known" and how old it is rather than show a zero.
 
 The reserve's count is also left in `data/reserve_count.json`
-(`remember_reserve`), for the tray: its balloon says how many folders were
-never used, and it may not list the reserve on the wallpaper disk itself.
+(`remember_reserve`), for the tray: its balloon says how many wallpapers are
+not shown yet, and it may not list the reserve on the wallpaper disk itself.
 
 Refreshed when a job that changes them finishes (`JobCenter.finished`), when
 the TrackerFeed looks, and on demand (`refresh()`, "Refresh now"). One
@@ -95,9 +95,11 @@ class Reading:
 @dataclass(frozen=True)
 class ReserveCounts:
     folders: int            # in the reserve now
-    never_used: int         # wallpapers with remaining quota after the return
-    will_reset: bool        # all eligible quotas exhausted: a new cycle starts
-    batch: int              # folders a run moves in
+    never_used: int         # wallpapers not shown in this cycle, after the return
+    will_reset: bool        # the next run begins a new cycle
+    batch: int              # Folders per run, as set
+    next_batch: int         # folders the next run moves in, at least
+    next_most: int          # and at most
     path: str
 
 
@@ -344,14 +346,17 @@ def remember_reserve(data_dir: str | Path, counts: ReserveCounts,
                      now: float | None = None) -> None:
     """Leave the reserve's count where the tray reads it (tray_words.never_used).
 
-    `{"never_used", "folders", "batch", "will_reset", "counted_at"}`, the last
-    in seconds since the epoch; written whole under another name, then put in
-    place, so a reader never sees half of it. A count that cannot be written
-    is simply not left: the tray then says what it said before.
+    `{"never_used", "folders", "batch", "next_batch", "next_most",
+    "will_reset", "counted_at"}`, the last in seconds since the epoch; written
+    whole under another name, then put in place, so a reader never sees half of
+    it. A count that cannot be written is simply not left: the tray then says
+    what it said before.
     """
     path = Path(data_dir) / RESERVE_COUNT_FILE
     payload = {"never_used": counts.never_used, "folders": counts.folders,
-               "batch": counts.batch, "will_reset": counts.will_reset,
+               "batch": counts.batch, "next_batch": counts.next_batch,
+               "next_most": counts.next_most,
+               "will_reset": counts.will_reset,
                "counted_at": time.time() if now is None else now}
     tmp = path.with_name(path.name + ".tmp")
     try:
@@ -426,19 +431,21 @@ def _rotator_values(keys: set[str]) -> dict[str, Any]:
     try:
         counts = Rotator(config, history).preview()
     except (OSError, ValueError) as err:
-        problem = Unavailable(f"wallpaper quotas could not be read: {err}", "unreadable")
+        problem = Unavailable(f"the rotation data could not be read: {err}", "unreadable")
         found.update({key: problem for key in keys & {RESERVE, ROTATION}})
         return found
     if RESERVE in keys:
         if reserve_problem:
             found[RESERVE] = reserve_problem
         elif history_error is not None:
-            # Without the history every folder looks never used.
+            # Without the history every folder looks not shown.
             found[RESERVE] = history_error
         else:
             found[RESERVE] = ReserveCounts(
-                folders=counts["reserve_now"], never_used=counts["available_unique"],
-                will_reset=counts["will_reset"], batch=counts["count"], path=config.source)
+                folders=counts["reserve_now"], never_used=counts["tally"].unseen,
+                will_reset=counts["will_reset"], batch=counts["count"],
+                next_batch=counts["split"].batch,
+                next_most=counts["split"].batch_most, path=config.source)
     if ROTATION in keys:
         if rotation_problem:
             found[ROTATION] = rotation_problem

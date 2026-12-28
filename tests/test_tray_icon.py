@@ -274,18 +274,31 @@ check("Playlist finished: the design's copy with the real numbers",
 check("the clause goes when the batch is not known",
       tw.finished_balloon("Monitor1", 201) == ("Playlist finished", "All 201 wallpapers on Monitor1 have been shown.")
       and tw.finished_balloon("Monitor1", 201, 0)[1] == "All 201 wallpapers on Monitor1 have been shown.")
-FRESH = {"never_used": 4210, "batch": 1000, "will_reset": False}
-check("with a fresh count of the reserve, it says how many have quota remaining",
+FRESH = {"never_used": 4210, "batch": 1000, "will_reset": False, "next_batch": 1000,
+         "next_most": 1000}
+check("with a fresh count of the reserve, it says how many are not shown yet",
       tw.finished_balloon("Monitor1", 201, 1000, FRESH)[1]
-      == f"All 201 wallpapers on Monitor1 have been shown. Rotate to swap in 1{NB}000 of the "
-         f"4{NB}210 wallpapers with quota remaining.")
-check("a small tail batch drains the current cycle",
-      "swap in 640 of the 640 wallpapers" in tw.finished_balloon(
-          "Monitor1", 201, 1000, {**FRESH, "never_used": 640})[1])
-check("a new cycle begins only when all quotas are exhausted",
-      tw.finished_balloon("Monitor1", 201, 1000, {**FRESH, "never_used": 0, "will_reset": True})[1]
-      == f"All 201 wallpapers on Monitor1 have been shown. Rotate to swap in up to 1{NB}000: "
-         "all wallpaper quotas are exhausted, so a new cycle begins.")
+      == f"All 201 wallpapers on Monitor1 have been shown. Rotate to swap in 1{NB}000; "
+         f"4{NB}210 are not shown yet in this cycle.")
+check("a last batch says the number the next run draws",
+      "swap in 700; 640 are not shown" in tw.finished_balloon(
+          "Monitor1", 201, 1000, {**FRESH, "never_used": 640, "next_batch": 700, "next_most": 700})[1])
+check("one not shown reads as one",
+      "swap in 1; 1 is not shown yet" in tw.finished_balloon(
+          "Monitor1", 201, 1000, {**FRESH, "never_used": 1, "next_batch": 1, "next_most": 1})[1])
+check("everything shown: a new cycle begins",
+      tw.finished_balloon("Monitor1", 201, 1000,
+                          {**FRESH, "never_used": 0, "will_reset": True, "next_batch": 200,
+                           "next_most": 200})[1]
+      == "All 201 wallpapers on Monitor1 have been shown. Rotate to swap in 200: "
+         "every wallpaper has been shown, so a new cycle begins.")
+check("a size that depends on the draw is a range",
+      "swap in 90–95; " in tw.finished_balloon(
+          "Monitor1", 201, 1000, {**FRESH, "next_batch": 90, "next_most": 95})[1])
+check("with a folder that cannot be moved, not every wallpaper is said to be shown",
+      "swap in 200: every wallpaper that could be moved has been shown, so a new cycle begins."
+      in tw.finished_balloon("Monitor1", 201, 1000, {**FRESH, "never_used": 1, "will_reset": True,
+                                                     "next_batch": 200, "next_most": 200})[1])
 check("a count made for another batch size is not said",
       tw.finished_balloon("Monitor1", 201, 750, FRESH)[1].endswith("750 folders from the reserve."))
 check("Playlist started over: the design's copy with the real numbers",
@@ -377,22 +390,36 @@ from app.services import snapshot as snap                                     # 
 print("-- the reserve's count, as the window left it --")
 check("nothing left yet: not said", tw.never_used() is None)
 now = time.time()
-counted = snap.ReserveCounts(folders=9000, never_used=4210, will_reset=False, batch=1000, path="R:")
+counted = snap.ReserveCounts(folders=9000, never_used=4210, will_reset=False, batch=1000,
+                             next_batch=900, next_most=950, path="R:")
 snap.remember_reserve(TMP / "data", counted, now=now - 60)
 left = TMP / "data" / snap.RESERVE_COUNT_FILE
 check("the window leaves it whole, with when it was counted",
       json.loads(left.read_text(encoding="utf-8"))["never_used"] == 4210
       and not list((TMP / "data").glob("*.tmp")))
 check("a fresh count is read back", tw.never_used(now) == {"never_used": 4210, "batch": 1000,
-                                                          "will_reset": False})
+                                                          "will_reset": False, "next_batch": 900,
+                                                          "next_most": 950})
 check("a day-old one is not", tw.never_used(now + tw.RESERVE_FRESH_SECONDS) is None)
 real_history = rconfig.HISTORY_PATH
 rconfig.HISTORY_PATH = TMP / "history_after.json"
 rconfig.HISTORY_PATH.write_text("{}", encoding="utf-8")
 check("nor one counted before the last rotation", tw.never_used(now) is None)
+(TMP / "reset").mkdir()
+rconfig.HISTORY_PATH = TMP / "reset" / "history.json"       # no history: only the quotas' file
+check("neither file there: the count stands", tw.never_used(now) is not None)
+(TMP / "reset" / "multipliers.json").write_text("{}", encoding="utf-8")
+check("nor one counted before a reset or a Multiplier edit", tw.never_used(now) is None)
 rconfig.HISTORY_PATH = real_history
 left.write_text("{half", encoding="utf-8")
 check("and a damaged file is not guessed at", tw.never_used(now) is None)
+left.write_text(json.dumps({"never_used": 4210, "batch": 1000, "will_reset": False,
+                            "counted_at": now}), encoding="utf-8")
+check("a count an older version left, without the next batch, is no count",
+      tw.never_used(now) is None)
+left.write_text(json.dumps({"never_used": 4210, "batch": 1000, "next_batch": 900,
+                            "will_reset": False, "counted_at": now}), encoding="utf-8")
+check("nor one without the most that can come", tw.never_used(now) is None)
 left.unlink()
 
 review = TMP / "data" / "review_last.json"

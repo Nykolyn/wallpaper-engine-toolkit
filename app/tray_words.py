@@ -124,20 +124,24 @@ def finished_balloon(monitor: str, total: int, batch: int | None = None,
                      reserve: dict | None = None) -> tuple[str, str]:
     """"Playlist finished": the numbers are the playlist's own.
 
-    How many wallpapers have quota left is the window's to count (it lists
+    How many wallpapers are not shown yet is the window's to count (it lists
     the reserve on the wallpaper disk), so it is said only from a fresh count the window
     left (`reserve`, from `never_used()`); without one the clause says what a
     run does with the batch size it was given and no more.
     """
+    from .engines.rotator.core import batch_span
+
     body = f"All {count(total)} wallpapers on {monitor} have been shown."
     if reserve is not None and batch and reserve["batch"] == batch:
-        available = reserve["never_used"]
+        unseen = reserve["never_used"]
+        drawn = batch_span(reserve["next_batch"], reserve["next_most"], count)
         if reserve["will_reset"]:
-            body += (f" Rotate to swap in up to {count(batch)}: all wallpaper quotas "
-                     "are exhausted, so a new cycle begins.")
+            which = " that could be moved" if unseen else ""
+            body += (f" Rotate to swap in {drawn}: every wallpaper{which} has been shown, "
+                     "so a new cycle begins.")
         else:
-            body += (f" Rotate to swap in {count(min(batch, available))} of the "
-                     f"{count(available)} wallpapers with quota remaining.")
+            body += (f" Rotate to swap in {drawn}; {count(unseen)} "
+                     f"{'is' if unseen == 1 else 'are'} not shown yet in this cycle.")
     elif batch:
         body += f" Rotate to swap in {count(batch)} folders from the reserve."
     return FINISHED_TITLE, body
@@ -201,7 +205,7 @@ RESERVE_FRESH_SECONDS = 24 * 3600
 def never_used(now: float | None = None) -> dict | None:
     """The reserve's last count, as the window left it (snapshot.remember_reserve),
     when it is fresh enough to say: taken within RESERVE_FRESH_SECONDS, and no
-    rotation recorded since, since a run uses up a batch of them. None
+    rotation, reset or Multiplier edit since, since each changes the count. None
     otherwise, or when the file is missing or damaged; the balloon then keeps
     its words without the number."""
     import time
@@ -213,15 +217,19 @@ def never_used(now: float | None = None) -> dict | None:
         data = json.loads((app_data_dir() / RESERVE_COUNT_FILE).read_text(encoding="utf-8"))
         counted = float(data["counted_at"])
         found = {"never_used": int(data["never_used"]), "batch": int(data["batch"]),
-                 "will_reset": bool(data["will_reset"])}
+                 "will_reset": bool(data["will_reset"]),
+                 "next_batch": int(data["next_batch"]),
+                 "next_most": int(data["next_most"])}
     except (OSError, ValueError, TypeError, KeyError):
         return None
     if found["never_used"] < 0 or not 0 <= (time.time() if now is None else now) - counted \
             <= RESERVE_FRESH_SECONDS:
         return None
-    try:
-        if rconfig.HISTORY_PATH.stat().st_mtime > counted:
-            return None                 # a run since: a batch of them was used
-    except OSError:
-        pass                            # no history: no run since, either
+    # a run writes the history; a reset or a Multiplier edit, the quotas' file
+    for changed in (rconfig.HISTORY_PATH, rconfig.HISTORY_PATH.parent / "multipliers.json"):
+        try:
+            if changed.stat().st_mtime > counted:
+                return None
+        except OSError:
+            pass                        # no file: nothing changed it, either
     return found

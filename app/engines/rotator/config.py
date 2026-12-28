@@ -379,28 +379,11 @@ class History:
         self.save()
 
     def usage(self) -> "Usage":
-        """last_used / never_used for every folder, worked out once."""
+        """last_used for every folder, worked out once."""
         return Usage(self.runs)
 
     def last_used(self, name: str) -> datetime | None:
         return self.usage().last_used(name)
-
-    def never_used(self, name: str) -> bool:
-        return self.usage().never_used(name)
-
-    def used_set(self) -> set[str]:
-        """All folder names ever moved, lower-cased, since the last history reset."""
-        from ..multipliers import identity
-        used: set[str] = set()
-        for r in self.runs:  # newest first
-            if r.history_reset:
-                # everything from this run onward (older) was before a reset boundary
-                for name in r.moved:
-                    used.add(identity(name))
-                break
-            for name in r.moved:
-                used.add(identity(name))
-        return used
 
 
 def _stamp(text: str) -> datetime | None:
@@ -414,15 +397,9 @@ def _stamp(text: str) -> datetime | None:
 
 
 class Usage:
-    """When each folder was last moved into myprojects, and whether the next
-    run may draw it — the LAST USED column and the New chip of the Rotator's
-    tables. Worked out once from the runs, so a lookup costs nothing across
-    33 000 rows.
-
-    `never_used` means not moved in since the history last started over
-    (`used_set`). A folder can have a last use from
-    before that and still be never used in this sense; the page shows both.
-    """
+    """When each folder was last moved into myprojects: the LAST USED column of the
+    Rotator's tables. Worked out once from the runs, so a lookup costs nothing
+    across 33 000 rows."""
 
     def __init__(self, runs: list[RunRecord]):
         from ..multipliers import identity
@@ -433,12 +410,7 @@ class Usage:
                 continue
             for name in record.moved:
                 self._last.setdefault(identity(name), when)
-        self._used = History(runs).used_set()
 
     def last_used(self, name: str) -> datetime | None:
         from ..multipliers import identity
         return self._last.get(identity(name))
-
-    def never_used(self, name: str) -> bool:
-        from ..multipliers import identity
-        return identity(name) not in self._used

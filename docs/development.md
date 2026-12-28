@@ -63,7 +63,7 @@ app/
 │   ├── we_memory.py      reading wallpaper64.exe's timer, read-only
 │   ├── engine_control.py closing Wallpaper Engine as its tray does, starting it again
 │   ├── playlist_refresh.py the rotation's playlist: found by contents, refilled, restarted
-│   ├── multipliers.py    persistent preferences and cached cycle quota snapshots
+│   ├── multipliers.py    the Multipliers, what a cycle has used of them, and the resets
 │   ├── favorites.py      favorite marks and Steam's cached list, one SQLite file for both processes
 │   ├── file_copy.py      shared verified file-copy helpers
 │   ├── reserve.py        current subscription checks, reserve identity lookup and copying
@@ -167,7 +167,8 @@ shared by the Rotator page and the Settings page, whose Rotator fields are
 read-only while a Rotator job runs; each tells the other when it saved
 (`SettingsPage.changed("rotator")` → `RotatorPage.config_changed()`,
 `RotatorPage.config_edited` → `SettingsPage.show_rotator()`). The Tracker page
-reads the same `Config` for where myprojects is. Tracker and Rotator share a MultiplierStore; successful edits refresh both quota snapshots.
+reads the same `Config` for where myprojects is. Tracker and Rotator share a `MultiplierStore`; an edit or a reset on one page has the
+other count the cycle again (`multiplier_changed`, `was_reset`).
 
 The status line reads the `JobCenter` (`StatusBinding`): the job that leads,
 its phase, bar and `412 / 1 000 · 41%`, and **Show**, which goes to
@@ -283,15 +284,16 @@ what came of it. Its fixtures are
 `no-playlist`); `Page.frame_fixture(state)` names the frame's state each goes
 with, and its sidebar item and "Next in the loop" to match.
 
-**Rotator** (`app/pages/rotator.py`) is the next run, a run under way, or how
-one ended, on the left (`SideScroll`, 330 px; the plan with its Start button
-stands under it, so that Start is always in view), and a `Table` with three views
-on the right — Reserve, Current, History — which gives way to the run's
+**Rotator** (`app/pages/rotator.py`) has on the left (330 px) the cycle's card in
+every state, and under it the next run, a run under way, or how one ended. The first
+two scroll inside, so that Start and Stop are always in view; a page lower than
+`theme.ROTATOR_LOW` also does without the steps. On the right is a `Table` with three
+views — Reserve, Current, History — which gives way to the run's
 `LogPanel` while it runs. `state` is `idle`, `running` or `done`. Its words are
 plain functions, which `tests/test_rotator_page.py` calls directly:
-`plan_rows` / `plan_captions` (the next run's steps from `Rotator.preview()`),
-`with_shares` (that preview split by the shares as the config has them now, from
-its `pools`), `move_caption`, `share_note`, `selection_line`, `protected_line`,
+`plan_rows` (the next run's steps in short, each with its tool tip, from
+`Rotator.preview()`), `with_shares` (that preview split by the shares as the config
+has them now, from its `tally`), `move_caption`, `share_note`, `protected_line`,
 `estimate_line`, `confirmation` (→ the
 start question: title, body, steps in the engine's order, notes),
 `broken_groups` / `broken_reason` / `broken_title` / `broken_body` (the
@@ -304,6 +306,24 @@ gets its result from its record), `history_summary`, `history_csv`,
 `ProgressEvent`, it keeps the step, its count, what moved, returned, was set
 aside and failed (per step), the folder last moved and the playlist's fate;
 `finish(result)` ends it.
+
+What the page says of the cycle is in `app/pages/cycle_ui.py`, worked out from a
+`Tally` and a `Split` alone (see [Multiplier state](#multiplier-state)):
+
+- `CycleCard`: one of `show_cycle`, `show_counting` and `show_problem` says what is
+  known; `set_waiting` lays over any of them why Reset is off.
+- `badge`, `next_note` and `question_note`: what the next run is to its cycle, for
+  Next run and for "Start run N?". `batch_size` writes a size, or a range (the engine's `batch_span`,
+  which Overview and the tray use too).
+- `state_cell`: Remaining in a row, a kit `StateCell`.
+- `ResetQuestion`, for a group or all, and `RowResetPopup`, for one, with `one_note`.
+  The page's `_reset` has `MultiplierEdits.reset` (`pages/multiplier_ui.py`) save it on
+  a thread, from the history read again; `was_reset` then puts `Tally.after_reset` or
+  `after_one` on the card at once and has the folders and the Snapshot's `RESERVE`
+  counted again. The Rotator's own work and a reset keep each other waiting (`_waits`,
+  `_busy`).
+
+`MultiplierEdits` works the cycle out on a thread and takes only its newest answer.
 
 - **Nothing about the reserve is read on the window's thread.** `read_facts`
   (validate, preview, the playlists a rebuild would find, the estimate, the
@@ -319,9 +339,11 @@ aside and failed (per step), the folder last moved and the playlist's fate;
   when the row is painted — `FolderInfo`, the measured size, the author, the
   history's `Usage` — so 33 000 names build in about 15 ms and a scroll step
   paints in 2 ms at p95 (measured in the test, with every file call on the
-  window's thread made to fail). Its chip column fits `New`, and widens for
-  `Unidentified` only while a folder listed is one (`fit_chips`,
-  `Table.refresh_columns`).
+  window's thread made to fail). Its chip column takes room only while a folder
+  listed is `Unidentified` (`fit_chips`, `Table.refresh_columns`). The names' states
+  in the cycle, for the filters by state and their counts, are worked out on a thread
+  (`states_of`); a filtered row keeps the state it was filtered by until `release`, as
+  it does its favorite's mark.
 - **The flows** are the old tab's, one worker at a time and every question a
   `ConfirmDialog`: Start → `check_roots` → `ReserveScanWorker(step=0)` →
   `broken_dialog` → `CleanupWorker` → `read_facts` again → `start_dialog`
@@ -340,11 +362,12 @@ aside and failed (per step), the folder last moved and the playlist's fate;
   run that ends while another page is shown says so in a toast with **Show**.
   `page._answer(dialog)` asks; tests put their own answer there.
 - Fixtures: `tests/fixtures/ui/rotator.json` (`idle`, `running`,
-  `done-clean`, `done-problems`, `current`, `confirm`, `broken`, `history`,
-  `will-reset`) — an invented reserve of 33 421 names from a word list on `X:`,
-  a history of a run a week, the next run's facts. `confirm` and `broken`
-  leave their dialog open as `page.fixture_dialog`, which `ui_snapshot`
-  draws over the window.
+  `done-clean`, `done-problems`, `current`, `confirm`, `broken`, `history`, and the
+  cycle's `last-batch`, `short-batch`, `new-cycle`, `fresh`, `counting`, `unreadable`,
+  `cycle-lost`, `reset`, `row-reset`) — an invented reserve of 33 421 names from a word
+  list on `X:`, a history of a run a week, the next run's facts. `confirm`, `broken`,
+  `reset` and `row-reset` leave their question open as `page.fixture_dialog`, which
+  `ui_snapshot` draws over the window.
 
 **Review** (`app/pages/review.py`) is one flow — scan, go through the authors,
 finish — in five `state`s: `empty`, `scanning`, `stopped`, `reviewing`,
@@ -545,8 +568,9 @@ with `age()`; a read that fails keeps the value read before and sets `error`,
 so a page can say "last known", and `reason` — `unset` (the folder is not
 chosen), `missing`, `unreadable` or `error` — for it to pick its empty state
 by. The keys: `RESERVE` (`ReserveCounts`:
-folders, the number of wallpapers with quota remaining in the legacy
-`never_used` field, `will_reset` only when quotas are exhausted, batch), `ROTATION` (`RotationCounts`:
+folders; in the older `never_used` field, the wallpapers not shown in this cycle;
+`will_reset`, the next run begins a new cycle; `batch`, Folders per run; `next_batch`,
+what the next run brings at least, and `next_most`, at most), `ROTATION` (`RotationCounts`:
 folders in myprojects, protected, moved in today), `LAST_RUN` (`RunSummary`,
 with the result and times from `run_meta.json` beside `history.json` when it
 has the run, `from_side_file`), `PLAYLIST`
@@ -614,10 +638,9 @@ history the tests write with 2.1.1's loader). `read_meta()` for readers,
 median time of the newest five completed runs whose batch was within half of
 `count`, or None.
 
-**`History.usage()`** → `Usage`: `last_used(name)` (when a run last moved it
-in) and `never_used(name)` (not since the history last started over), both
-O(1) for 33 000 rows. Selection eligibility comes from
-`MultiplierStore.usage(runs).remaining(name)` instead of the historical used set.
+**`History.usage()`** → `Usage`: `last_used(name)`, when a run last moved it in,
+O(1) for 33 000 rows. What has been shown in the cycle is `MultiplierStore.usage(runs)`'s
+to say (see [Multiplier state](#multiplier-state)).
 
 **Library index v2** (`library_index.py`, `data/library_meta.json`). Per
 folder, keyed by name and mtime: `FolderInfo(title, kind, workshop_id,
@@ -691,9 +714,13 @@ release job to download them. Published release assets are retained separately.
 | `test_steam_child.py` | the process that asks Steam: the real `run_app.py --steam-favorites` with python.exe and pythonw.exe, up to Steam (hello, the end of its input, idling, nothing of Qt or the data folder loaded); then `fake_steam_child.py`, the same with a made-up Steam: answers and refusals across the pipe, one that dies, hangs or outlives the one who asked, no console window, and the service reading and stopping without loading the library |
 | `test_playlist_refresh.py` | finding the rotation's playlist, refilling it, restarting one monitor's pass, the state file written back byte for byte |
 | `test_rotator_cleanup.py` | the reserve check and what it offers to delete, ticked by default; the duplicates listed with sizes, junctions not followed; the Rotator page with its folders unset listing, checking, rotating and deleting nothing; a rotation from the page logging to its own run file and side-file entry |
-| `test_rotator_page.py` | the next run's steps and captions from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a reset; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |
+| `test_rotator_page.py` | the next run's steps and their tool tips from `preview()`; the start question for a normal run, `[protected]` folders, duplicates and a new cycle; the broken-folders groups and their defaults; the history's rows (old runs without a side file), summary and CSV; a finished run's steps and sentences; the event → state machine; a run end to end on folders made here (check, clean-up, question, rotation, journal, log), stop after this step, retry, rebuild (Wallpaper Engine stood in for), a run's log read back, CSV export; 33 000 rows built, sorted and scrolled with every file call on the window's thread failing; every fixture; hearts, favorites only and sorting by them with a service in memory (`fake_favorites.py`), a click that moves no row |
 | `test_rotator_engine.py` | the steps and their order in a run, with and without the playlist, stopped after the return (folders and Wallpaper Engine's files read back) and after the move; retrying failures by step, one that still fails, one put right by hand, one from before the side file; the side file's round trip and tolerance; estimates; Rebuild playlist now; every history read back by 2.1.1's loader; a history, config or side file that does not read never saved over; library index v2 incremental, resumed, carried across, tolerant, measured, named, on its worker |
 | `test_batch_shares.py` | the shares of a batch: 0 and bad values in `config.json`; what a split comes to; runs on folders made here that bring at least the shares, a shortage, a wallpaper that is both, `[protected]` ones, a new cycle, and favorites that cannot be read; no wallpaper twice |
+| `test_multipliers.py` | the Multipliers' file; runs drawn by Remaining, new cycles, and what a retry spends |
+| `test_cycle_draw.py` | who a batch is drawn from: not shown first, then equal chances, in both shares; what is promised of a batch and kept by the draw; whole cycles to their end; folders that never move, more of them than a batch, a passing failure; a history put back from an older state; a retry of a used-up favorite |
+| `test_cycle_reset.py` | the resets of one, of a group and of the cycle, and the file older versions read; the run a cycle is counted from gone; files that cannot be read or written |
+| `test_cycle_page.py` | the cycle on the Rotator page: the card, the notes and both questions from made-up counts (`tallies.py`); every state at both window sizes; the filter by state; 38 000 names without holding the window's thread; answers out of order; that the page, the question and the run agree; the resets and the runs after them |
 | `test_rotator_history.py` | the history's snapshots, and a missing or unreadable one put back, and the Rotator page saying so |
 | `test_autostart.py` | the command line, the task XML, and the rename migration |
 | `test_theme.py` | every token parses, text stays legible on glass, fonts, shadows, the stylesheet fills in and ticks its check boxes |
@@ -702,8 +729,8 @@ release job to download them. Published release assets are retained separately.
 | `test_kit_controls.py` | every kit control in every state; the fourteen chips, the Pagination rule, the Toggle with motion off, Dropdown rows that cannot be chosen, a DangerButton that never takes Enter, the ring for the keyboard only |
 | `test_kit_feedback.py` | the log's 5 000-line ring, newest first, and its Problems filter; the console following the newest line until you scroll down; the panel closing over `motion.slow`, the newest line in its header; toasts stacking, going after 6 s and danger staying; the status line's five states and a count that never elides; a destructive dialog defaulting to Cancel, its group boxes, summary and Danger text following the ticks, Esc cancelling; a form's Save waiting for valid fields |
 | `test_keyboard.py` | every page in every made-up state: Tab down the sidebar, the header, the page in reading order and the status line, never stuck in a table; Ctrl+number and Ctrl+F; focus rings for the keyboard only; a name on every IconButton, chip, nav item and list; no text under 10 px or dimmer than `text.lo`; spinners at rest with motion off; nothing on the wallpaper disk from the GUI thread (`gui_guard.py`, on from the first import) |
-| `test_kit_data.py` | the formats; a PathField checked on a worker; a per-clip TagSelect's three states; MonitorView to card; TableModel groups, sorting and zebra; 33 000 rows built under 100 ms and only visible rows painted; a ButtonsCell's slots, clicks, marks, tool tips and double-click; local previews cached by path and time; no file-system call on the GUI thread |
-| `test_kit_marks.py` | the favorite's mark: a shape for each state with colour taken away; its click, never the row's, and Ctrl+D; what a screen reader hears; the light on selected, dimmed and hovered rows; adding and removing over that cell alone, on a timer that stops, and none with motion off; sorting by it; the same on a grid's cards |
+| `test_kit_data.py` | the formats; a PathField checked on a worker; a per-clip TagSelect's three states; MonitorView to card; TableModel groups, sorting and zebra; 33 000 rows built under 100 ms and only visible rows painted; a ButtonsCell's slots, clicks, marks, tool tips and double-click; a StateCell's button, by click and Ctrl+R, its words for a screen reader, its row 38 and 250 px high, and no painter call more for the other cells; a TableSummary's filters by click, Tab and Space; local previews cached by path and time; no file-system call on the GUI thread |
+| `test_kit_marks.py` | the favorite's mark: a shape for each state with colour taken away; its click, never the row's, and Ctrl+D; what a screen reader hears; the light on selected, dimmed and hovered rows; adding and removing over that cell alone, on a timer that stops, and none with motion off; sorting by it; the same on a grid's cards; the cycle's mark: a shape for each state in greys, few pictures for many shares, 3:1 on every row |
 | `test_widget_marks.py` | the desktop widget's glass and heart: a favorite differs by its heart alone; no timer and no paint while a wallpaper plays; a shape for each state without colour; transparent outside the lenses; words at 4.5:1 and the heart at 3:1 on four desktops; the changes, played in full only by the row whose heart was clicked |
 | `test_widget_controls.py` | showing and hiding the widget and starting with Windows, without a process or a registry; the Widget page; the heart under real mouse events: a click on release, a drag, a double-click, a locked widget; Space and the menu |
 | `test_widget_lifecycle.py` | the tray's widgets over a made-up feed and clock; each folder's favorite, a refusal's reason, a change by another process, and nothing asked of the file or of Steam while no widget is shown |
@@ -972,25 +999,25 @@ named as in the design, and each has all of the design's states.
 
 | Module | Classes |
 |---|---|
-| `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default), `FavoritesButton` (a toggle over a table: favorites only, `set_note` their number). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
+| `buttons.py` | `AccentButton` (the one action that starts the work), `SecondaryButton`, `DangerButton` (never a dialog's default, so Enter cannot delete), `GhostButton` (`outlined=True` for page headers), `IconButton` (30 px, or 22 px as `size="sm"`; its tool tip is required), `LinkButton` (an action written as a link, for a toast, the status line or a list; never a dialog's default), `FavoritesButton` (a toggle over a table: favorites only, `set_note` their number), `StateToggle` (one filter by state of a `TableSummary`). Text buttons take a leading `icon=`, a trailing `key="Ctrl+V"` cap, and `size="sm"`/`"md"`/`"lg"`. `button_pixmap(text, variant, state)` and `button_size` draw a button's look for a delegate; `icon_button_pixmap(icon, state, size, ink=)` an IconButton's. |
 | `inputs.py` | `TextInput` (`search=True`, `set_error(message)`), `SpinBox` (mono, `1 000` with a no-break space), `Dropdown` (`add_item(text, data, count=)`, `add_section`, `add_separator`, `prefix="SORT"`) and its list, `DropdownPopup` |
 | `selection.py` | `Checkbox`, `Toggle` (`knob_position`), `SegmentedControl` (two to four segments, `changed`; `pad=` for a tighter one), `Pagination` (`page_changed`), `page_numbers(pages, current)` |
-| `split.py` | `BatchSplit`: a rotation's batch as a bar with two edges, and a row for each share (a field, `% \| number`, what it comes to). `set_split(split, config, counted=, problem=)` shows it; `share_changed(which, value, unit)` says what the user asked for, at each key and each step of a drag (`dragging()`), so its owner saves with a delay. Each edge is a slider to the keyboard and a screen reader |
+| `split.py` | `BatchSplit`: a rotation's batch as a bar with two edges, and a row for each share (a field, `% \| number`, what it comes to). `set_split(split, config, counted=, problem=)` shows it, `set_low(on)` draws it closer together; `share_changed(which, value, unit)` says what the user asked for, at each key and each step of a drag (`dragging()`), so its owner saves with a delay. Each edge is a slider to the keyboard and a screen reader |
 | `chips.py` | `Chip(variant, text=None)` in exactly fourteen variants; `chip_pixmap` and `chip_size` for delegates |
-| `panels.py` | `GlassPanel` (`tone=`, `padding=`), `Overline`, `Rule` (a hairline between two parts of a panel), `IconDisc` (a glyph in a tinted circle before a panel's title: a clean run's tick), `CardTitle`, `Callout` (`tone=`, `title=`, `add_action`), `MetricStrip`, `EmptyState` (`width=`, `add_content` for a console excerpt or numbers between the words and the actions), `StepList`, `ActivityLine`, `Spinner` |
-| `base.py` | the state model and the surfaces, below; `label(text, type, tone)`, `Glyph`, `Elided` (one line cut with an ellipsis, whole in its tool tip) and `LiveDot` (the pulse of a running job); `tab_stops(root)` and `chain_tabs(widgets)` for the Tab order (see [Keyboard](#keyboard-and-accessibility)) |
+| `panels.py` | `GlassPanel` (`tone=`, `padding=`), `Overline`, `Rule` (a hairline between two parts of a panel), `IconDisc` (a glyph in a tinted circle before a panel's title: a clean run's tick), `CardTitle`, `Callout` (`tone=`, `title=`, `add_action`; `set_body(text, links, below=)` with links in or under its words, `link_clicked(key)`), `MetricStrip`, `EmptyState` (`width=`, `add_content` for a console excerpt or numbers between the words and the actions), `StepList` (a step can do without a caption; `set_step(i, tip=)`), `ActivityLine`, `Spinner` |
+| `base.py` | the state model and the surfaces, below; `label(text, type, tone)`, `Glyph`, `Elided` (one line cut with an ellipsis, whole in its tool tip) and `LiveDot` (the pulse of a running job); `PopupBox` (what opens beside a control and goes with a click elsewhere: the ground of `DropdownPopup`, `TagPopup` and the Rotator's reset of one wallpaper); `tab_stops(root)` and `chain_tabs(widgets)` for the Tab order (see [Keyboard](#keyboard-and-accessibility)) |
 | `format.py` | how every number is written: `count` (`33 421`), `size` (`1.1 GB`), `duration` (`4 min 12 s`), `left` (`≈6 min left`), `approx` / `reconstructed` (`≈`, `~`), `clock` (`13:47`, or `13:47:02` for a log line), `date_table`, `date_activity`, `date_long`, `day`, `ratio` (`4 / 201`, `4/201`, `412 of 1 000`), `percent`. Pages never format numbers themselves. |
-| `paths.py` | `PathField`: empty (type, paste or Browse…), compact (path elided from the left, ✓, a folder button), invalid ("folder not found"), disabled; a drop target. `path_changed` for the user's choice, `validity_changed` when a worker has checked the folder. `kind="file"` (with `file_filter=`) holds one file instead: Wallpaper Engine's `config.json`. |
+| `paths.py` | `PathField`: empty (type, paste or Browse…), compact (path elided from the left, ✓, a folder button), invalid ("folder not found"), disabled; a drop target. `path_changed` for the user's choice, `validity_changed` when a worker has checked the folder. `name_only=True` shows the folder's name for its path, which the tool tip has. `kind="file"` (with `file_filter=`) holds one file instead: Wallpaper Engine's `config.json`. |
 | `tags.py` | `TagSelect` (pills, `3 / 25`, a popup of the Creator's `WE_TAGS` in four columns); `per_file=True` adds the clip's three states — `value()` None follows the batch, a list is its own, `[]` is none. `TagPopup` is the open state. |
 | `progress.py` | `ProgressBar` (3–8 px; determinate, eased over `motion.slow`; indeterminate; error; success; optional caption row) and `ProgressRing` (58, 52, 34 px; percentage, spin, done) |
-| `cards.py` | `StatCard` (default, hover when `clickable` — an empty one too, `set_loading`, empty, `set_empty(why, link=True)` for a reason written as a link, tone `lo` for the last known), `MonitorCard` (compact or `detail=True`; a playlist shown to its end closes the ring in ok, turns the count green with a flash and gives the card an ok edge) and `MonitorView`, the plain values a page fills it from (`remaining_approx` for `≈`; `timer` "paused" or "stopped" says so in REMAINING without changing the badge), `ToolTile` (a tool of the loop on the Overview: status line and tone, thin bar, mono meta; `set_active` accents the one whose job runs, with a pulsing dot; `clicked` on a click, Enter or Space) |
-| `tables.py` | `Table`, `TableModel`, `Column`, `Cell` (`sub=` a second, quieter line), `MarkCell` (a `Cell` with the favorite's heart; `Table.play_mark`), `ChipCell`, `ButtonCell` (a button drawn in the row, Accent on the row under the pointer; `Table.button_clicked(row, column)`), `ButtonsCell` of `CellButton`s (glyph buttons side by side, as small IconButtons: quiet in text.lo until the row is hovered, an empty slot keeps the rest in line, `mark=True` a glyph that says something and takes no click, `enabled=False` faded; each shows its `tip`; `Table.action_clicked(row, column, key)`; `buttons_width(n)` for the column), `BusyCell` (a ring and its words; `Table.set_spinning(items)` turns it), `DiscCell` (a glyph on a disc), `Group`, `RowDelegate`, `TableHeader`, `TableBar`, `TableSummary`, `TableFooter`; `disc_pixmap`, `paint_spinner` (the kit `Spinner`'s ring, for delegates); `ListRow` (`title_note`, `tick`, `dimmed`, `meta_tone`, `thumb_size`, `chips_inline`), `paint_list_row`, `RowList`; `SkeletonRows` (placeholder rows, shimmering or still); `Thumb` and `paint_thumb` |
-| `marks.py` | the favorite's mark: `mark_pixmap(state, look)` (`on`, `off`, `unknown`, `saving-…`, `refused-…`: full, hollow, dotted, an arc, a "!"), `wash_pixmap` (the light behind a favorite's name, on its row's ground; drawn in 16 bits and dithered, as eight show bands) and `card_light`, `thumb_edge`, `frames(how, size, dpr)` and `MarkPlayer`. Drawn by a `MarkCell` in a `Table` and by a `ThumbGrid` card |
+| `cards.py` | `StatCard` (default, hover when `clickable` — an empty one too, `set_loading`, empty, `set_empty(why, link=True)` for a reason written as a link, tone `lo` for the last known), `MonitorCard` (compact or `detail=True`; a playlist shown to its end closes the ring in ok, turns the count green with a flash and gives the card an ok edge) and `MonitorView`, the plain values a page fills it from (`remaining_approx` for `≈`; `timer` "paused" or "stopped" says so in REMAINING without changing the badge), `Badge` (a card's or a panel's small filled word), `ToolTile` (a tool of the loop on the Overview: status line and tone, thin bar, mono meta; `set_active` accents the one whose job runs, with a pulsing dot; `clicked` on a click, Enter or Space) |
+| `tables.py` | `Table`, `TableModel`, `Column`, `Cell` (`sub=` a second, quieter line), `MarkCell` (a `Cell` with the favorite's heart; `Table.play_mark`), `ChipCell`, `ButtonCell` (a button drawn in the row, Accent on the row under the pointer; `Table.button_clicked(row, column)`), `ButtonsCell` of `CellButton`s (glyph buttons side by side, as small IconButtons: quiet in text.lo until the row is hovered, an empty slot keeps the rest in line, `mark=True` a glyph that says something and takes no click, `enabled=False` faded; each shows its `tip`; `Table.action_clicked(row, column, key)`; `buttons_width(n)` for the column), `BusyCell` (a ring and its words; `Table.set_spinning(items)` turns it), `DiscCell` (a glyph on a disc), `StateCell` (a wallpaper's state in the cycle: its mark, the word over a mono line, and a button at the right end that works as a `ButtonsCell`'s, and on Ctrl+R; `Table.state_button_box(row)` is where it stands), `Group`, `RowDelegate`, `TableHeader`, `TableBar`, `TableSummary` (the facts over a table; `set_items(items, states)` puts filters by state after the first, one on at most: `state_picked(key)`, `picked()`, `pick(key)`, `set_states_enabled(on)`), `TableFooter`; `disc_pixmap`, `paint_spinner` (the kit `Spinner`'s ring, for delegates); `ListRow` (`title_note`, `tick`, `dimmed`, `meta_tone`, `thumb_size`, `chips_inline`), `paint_list_row`, `RowList`; `SkeletonRows` (placeholder rows, shimmering or still); `Thumb` and `paint_thumb` |
+| `marks.py` | the favorite's mark: `mark_pixmap(state, look)` (`on`, `off`, `unknown`, `saving-…`, `refused-…`: full, hollow, dotted, an arc, a "!"), `wash_pixmap` (the light behind a favorite's name, on its row's ground; drawn in 16 bits and dithered, as eight show bands) and `card_light`, `thumb_edge`, `frames(how, size, dpr)` and `MarkPlayer`. Drawn by a `MarkCell` in a `Table` and by a `ThumbGrid` card. And the cycle's: `state_pixmap(state, share, dpr)`, 14 px (`not` a hollow ring, `partly` a ring with that share of it drawn, `used` a disc with a check, `unknown` dashed), the share rounded to 24 steps so that few pictures are kept |
 | `thumbs.py` | `ThumbLoader`: Steam previews for the gallery (`request`), and a wallpaper folder's own preview (`request_local`), read on a worker and kept in `data/thumbs/local/` |
 | `log.py` | `LogPanel` (a job's log as a card, newest line first: `append(time, kind, message)`, All / Problems, copy, live dot, "writing to rotator.log" — or a file only read back, `set_file(name, writing=False)` — closes to its header, which then shows the newest line and a problem count; `fill=True` takes its layout's height and keeps the console open while collapsed, the Overview's glance), `LogModel` (the last 5 000 lines in a ring, its rows newest first; `lines()` oldest first), `ProblemsFilter`, `LogView`, `ConsoleExcerpt` (a few lines quoted in a console well) |
 | `toast.py` | `Toast` (ok, info, warn, danger: a neutral card with its hue down the left edge; an action link; close) and `ToastHost` (stacks a page's toasts bottom-right, at most four) |
 | `statusline.py` | `StatusLine`: `set_running(text, done, total, count_text, on_show)`, `set_idle(text)`, `set_ok(text)`, `set_warn(text, action, callback)`, `set_error(...)`; `link()` |
-| `dialogs.py` | `ConfirmDialog` (neutral or destructive; numbered `steps` in a well; a checklist of `CheckGroup`s of `CheckRow`s, each group a tinted band with an optional `note`; `lines` of a plan, the first 14 and "… and N more"; `step_caption(i)`, words that change while it is open; a `note` Callout; `safe_default` for Cancel first; a summary; returns a `ConfirmResult`), `FormDialog` (labelled rows, Save once valid; `add_widget`, `add_action`), and their chrome, `OverlayDialog` |
+| `dialogs.py` | `ConfirmDialog` (neutral or destructive; numbered `steps` in a well; a checklist of `CheckGroup`s of `CheckRow`s, each group a tinted band with an optional `note`; `lines` of a plan, the first 14 and "… and N more"; `step_caption(i)`, `set_step_title`, `set_title` and `set_body`, words that change while it is open; a `note` Callout; `safe_default` for Cancel first; a summary; returns a `ConfirmResult`), `FormDialog` (labelled rows, Save once valid; `add_widget`, `add_action`), and their chrome, `OverlayDialog` |
 | `shell.py` | the frame: `TitleBar` (the mark, the name, `CaptionButton`s), `Sidebar` (`add_section`, `add_item`, `set_current`, `set_state`, `set_rail`, `page_requested`), `NavSection`, `NavItem`, `NavState`, `NextInLoop`, `PageHeader` (`set_title`, `set_subtitle`, `set_actions`), `BrandMark` — see [The frame and its pages](#the-frame-and-its-pages) |
 
 **States.** Every interactive control follows the design's five: default,
@@ -1203,7 +1230,8 @@ form's own check pass.
 - **Shortcuts**: Ctrl+1 … Ctrl+9 go to the pages in the sidebar's order;
   Ctrl+F puts the cursor in the page's filter with its words selected
   (`Page.filter_field()`: the Tracker's, the Rotator's and Review's authors);
-  Ctrl+D in a table presses the current row's favorite mark;
+  Ctrl+D in a table presses the current row's favorite mark, and Ctrl+R the button of
+  its `StateCell` (the Rotator's reset of one wallpaper);
   Enter confirms a dialog and Esc cancels
   it, except a destructive one, where Cancel has the focus and Enter.
 - **Focus rings** show when the keyboard brought focus there, never after a
@@ -1275,8 +1303,8 @@ page's own states (`--list` prints them per page: the Tracker's `tracking`,
 what of it the page changes (its sidebar item, "Next in the loop", and jobs).
 Creator exposes `empty`, `reading`, `scanned`, `building`, `done` and
 `ffmpeg-missing`; its reading/building frame jobs use the page's own counts.
-A page state that opens a dialog (the Rotator's `confirm` and `broken`, Review's
-`settings` and `authors`) keeps it
+A page state that opens a dialog (the Rotator's `confirm`, `broken`, `reset` and
+`row-reset`, Review's `settings` and `authors`) keeps it
 as `page.fixture_dialog`; the tool draws its grab over the window's, scrim and
 all. Folders in fixtures are on a drive `X:` the tool reports as present. `--scale
 1.5` is the user's 150 %; the PNG is then 1.5 × the size. `--reduced-motion`
@@ -1312,15 +1340,47 @@ it stands.
 
 ## Multiplier state
 
-`engines/multipliers.py` persists preferences separately from rebuildable library caches.
-Cycle usage comes from successful incoming moves in the unchanged legacy history shape;
-an optional persisted baseline remains readable for existing quota state. Protection
-renames retain identity. Table cells render cached quota snapshots and save edits on workers.
-Remaining is `max(multiplier - used, 0)`. Weighted distinct selection drains small
-tail batches; a cycle resets only after all eligible quotas are exhausted. A running
-rotation keeps its quota snapshot, so live edits affect the next run. Historical retries
-write a quota intent before moving, and only a matching successful history entry
-confirms its debit; failed moves and playlist rebuilds spend none.
+The rules are in [the rotation cycle](decisions/2026-12-28-rotation-cycle.md), and what
+the user sees of them in [Rotator](rotator.md#the-cycle).
+
+**What a cycle has used** (`engines/multipliers.py`) is worked out, not stored:
+`MultiplierStore.usage(runs)` counts the successful moves in of the runs back to the
+one the cycle began with (a run with `history_reset`, or the baseline) and gives a
+`QuotaUsage`, which does not change: a rotation keeps the one it started with, so an
+edit counts from the next run. Remaining is `max(multiplier - used, 0)`. A wallpaper is
+known by its `identity`, which a `[protected]` rename does not change.
+
+`data/multipliers.json` (`version` 1) has:
+
+- `multipliers`: by identity.
+- `baseline`: the run, and how many of its moves, after which a cycle begun by hand
+  counts. `new_cycle(runs)` writes it and drops the resets.
+- `resets`: the cycle they were made in and, by identity, how many of its draws no
+  longer count. `reset(runs, names)` writes it. The key is absent until the first
+  reset. Another cycle ignores it, and so does an older version.
+- `retries`: what a retry of a run from before this cycle moved in. It is written before
+  the move, and counts only once the history has the move too.
+
+`CycleLost`, a `ValueError`, says that the baseline's run is not in the history;
+`new_cycle` cures it. Any other error means that the file cannot be read, and it is never
+taken for an empty one. `settle(runs)`, at the start of a run and of a retry, forgives no
+more draws than the history still has, for one that was put back from an older state.
+
+**The draw** (`engines/rotator/core.py`):
+
+- `Tally` is the library in a few counts: by Multiplier above 1, state (`state_of`) and
+  favorite. `take_tally` makes it on a thread; after that every question is
+  arithmetic: `split_batch(config, tally)`, `after_reset`, `after_one`. So a share, the
+  batch or a reset is previewed without looking at a folder again.
+- `Split` is the next batch before it is drawn. `batch` and `batch_most` are the fewest
+  and the most that can come; `last` is said only when it is certain, `short` when fewer
+  than Folders per run can come; `runs_left` is a floor, or None. `_draw` keeps what it
+  promises (`test_cycle_draw.py`).
+- `Rotator._failures` finds the folders that could not be moved. Those of this cycle
+  that no later run moved are the `Tally`'s `stuck`, which do not hold the cycle open
+  (`finished`); those of the newest run are `late`, drawn into places nothing else can
+  take. The history does not say in which step a folder failed, so only a failure
+  straight after a move in is taken for a failed return.
 
 Verified copy primitives used by Cleaner live in `engines/file_copy.py`. Physical-copy
 consolidation is a one-time manual operation outside the application.

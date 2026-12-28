@@ -1,12 +1,9 @@
 # Rotator
 
-**Moves wallpaper folders between a reserve and `myprojects`, both ways.**
+**Moves wallpaper folders between a reserve and `myprojects`, both ways, and
+sees to it that every wallpaper gets its turn.**
 
-Reserve and Current include **Tags** and **Age** from `project.json`.
-The metadata cache refreshes old entries once to populate these columns;
-missing values show a dash.
-
-![A rotation under way: its steps on the left, its log on the right (made-up data)](images/rotator.png)
+![Before a run: how far the cycle is, the folders and the split of the batch on the left, the reserve with each wallpaper's state on the right (made-up data)](images/rotator-idle.png)
 
 ## What it is for
 
@@ -35,13 +32,13 @@ a duplicate, and what should never move at all.
    - **Duplicates** — where folders that turn out to be duplicates are moved.
      Starts empty.
    - **Folders per run** — the maximum number of distinct wallpapers to bring
-     across. Default 1000; the end of a cycle can produce smaller batches.
-2. On the Rotator page, **Next run** shows the reserve and `myprojects`, each
-   with a ✓ once it has been found, the **batch** (the same setting as Folders
-   per run, changeable here too), the [split of the batch](#shares-of-a-batch),
-   how the rest is drawn, and **Rebuild the
-   playlist in Wallpaper Engine** — on by default; see
-   [below](#wallpaper-engines-playlist).
+     across. Default 1000; near the end of a cycle there can be fewer.
+2. On the Rotator page, **This cycle** says how many wallpapers have been shown
+   and about how many runs are left ([the cycle](#the-cycle)). Under it, **Next
+   run** has the reserve and `myprojects`, each with a ✓ once it has been found,
+   the **batch** (the same setting as Folders per run, changeable here too), the
+   [split of the batch](#shares-of-a-batch), and **Rebuild the playlist in
+   Wallpaper Engine** — on by default; see [below](#wallpaper-engines-playlist).
 3. **Start rotation.** The folders are checked first, and anything broken is
    put to you ([the reserve check](#the-reserve-check)); then **Start run N?**
    says exactly what will move, and which playlist will be rebuilt, before
@@ -61,30 +58,38 @@ itself, and the [Tracker](tracker.md) tells you when it is done.
 
 ## The page
 
-The left column is the run; the right, one table with three views.
+The left column is the cycle and the run; the right, one table with three views.
 
-![Before a run: the folders, the split of the batch and what the run will do on the left, the reserve with its favorites on the right (made-up data)](images/rotator-idle.png)
+**This cycle** stays at the top of the left column, whatever else is on the
+page. See [the cycle](#the-cycle).
 
-**Before a run** the left column is **Next run** — the folders, the batch, its
-split, the draw and the playlist switch — and **What a run does**: the run's
-steps, each with what it will do this time, counted from the folders as they are
-now (*1 000 folders go back · 3 duplicates set aside*, *20 favorites · 20 with a
-Multiplier · 160 drawn from the rest*). In a short window the steps scroll, and
-Start rotation stays in view. The draw is weighted by each wallpaper's remaining
-appearances. A tail of 640 eligible wallpapers produces a batch of 640;
-only exhausted quotas cause the next run to begin a new reserve cycle.
-`[protected]` folders are a fact under
-it, with a lock, never an option. Under **Start rotation**, *Takes about 15
-min* once there are runs like it to go by (see
-[below](#what-a-run-leaves-behind)), and nothing until then.
+**Before a run** the panel under it is **Next run**: the two folders by name, with
+the whole path in the tool tip, the batch, its split and the playlist switch.
+**What a run does** names the run's steps in short, and each says more in its tool
+tip: how many folders go back, what the batch is made of (*100 favorites · 100
+with a Multiplier · 800 from the rest*), which playlist is rebuilt. `[protected]`
+folders are a fact, with a lock, never an option.
 
-**While a run goes** the left column is the run — *Run 39 · step 3 of 4*, what
-it is doing, the ring and the count, *≈6 min left* once the rate is measured,
-the folder it last moved — and its steps, each with what it did and when it
-ended, with the counts under them. The table gives way to the run's **log**,
-line by line, All or just the Problems.
+When the next run is something other than an ordinary batch, that is said right
+over **Start rotation**, in place of the steps: [the last of the cycle, a short
+one](#the-last-batch-and-a-short-one), [the first of a new
+cycle](#a-new-cycle), or shares that fill the whole batch. The last and the first
+also have a badge beside the title. In a low window the steps are left out and the
+rest scrolls; Start rotation is always in view.
 
-**When it has ended** the left column says how: *Run 39 finished cleanly*, *…
+Under **Start rotation**, *Takes about 15 min* once there are runs like it to go
+by (see [below](#what-a-run-leaves-behind)). Start waits until the folders and the
+cycle have been counted.
+
+**While a run goes** the panel is the run — *Run 39 · step 3 of 4*, the count, the
+bar, *≈6 min left* once the rate is measured — and its steps, each with what it did
+and when it ended, the one under way with the folder it last moved. The cycle's
+numbers are those from before the run, and say so. The table gives way to the run's
+**log**, line by line, All or just the Problems.
+
+![A rotation under way: the cycle and the run's steps on the left, its log on the right (made-up data)](images/rotator.png)
+
+**When it has ended** the panel says how: *Run 39 finished cleanly*, *…
 with 2 problems*, *… was stopped after the return*, or *… failed*, in that
 colour, with what moved and what did not, the steps with their times, and the
 way on:
@@ -102,12 +107,14 @@ own pace). The table shows the history, the run just finished marked.
 **The table.**
 
 - **Reserve** and **Current** (what is in `myprojects` now): each folder with
-  its preview, author, type, size and when a run last moved it in; an editable
-  **Multiplier** and its read-only **Remaining** quota; **New** on the ones
-  not selected since the last recorded history reset; and **Unidentified**
-  on one with no readable `project.json`. Remaining determines eligibility;
-  a wallpaper already selected can still have quota left.
-  `[protected]` folders are marked with a lock. The preview is a square
+  its preview, author, type, size, when a run last moved it in, and the tags and
+  age its `project.json` gives (a dash where it gives none); an editable
+  **Multiplier**, and **Remaining**, which is the wallpaper's
+  [state in the cycle](#the-cycle): *Not shown*, *Partly* or *Used up*, over how
+  many times it is left, with a button that [resets it](#starting-over-by-hand).
+  **Unidentified** marks one with no readable `project.json`.
+  `[protected]` folders are marked with a lock and have a dash for Remaining: they
+  are no part of the cycle. The preview is a square
   250 × 250 or the [size Settings chooses](settings.md#appearance) (120 or 72 in a window too narrow for it), and a GIF one plays
   while its row is on screen. The heart beside the name is the folder's
   [favorite](#favorites). Rows appear as soon as the
@@ -116,9 +123,14 @@ own pace). The table shows the history, the run just finished marked.
   ends with **Delete**, which sends
   it to the Recycle Bin after asking (or it is [deleted permanently](settings.md#deleting) if Settings says so) — a Workshop item unsubscribed first, as
   on the [Tracker](tracker.md#a-rows-actions) — and is refused while a run
-  is under way. The summary above counts the folders, those with quota left (in
-  Current, those swapped in today), the favorites, and the size once every folder
-  has been measured. **Check folders**
+  is under way.
+  The line above counts the folders, then those *not shown*, *partly* and *used
+  up*, then the size once every folder has been measured. The three counts are
+  filters: a click leaves only the wallpapers in that state, a second click shows
+  all again. One is on at a time, together with the filter's words and
+  **Favorites**, and the other view starts without one. A row that changes state
+  stays where it is until the filter or the sort is used again.
+  **Check folders**
   runs [the reserve check](#the-reserve-check) on its own; **Open folder**
   opens it in Explorer.
 - **History**: a row per run — when it started, how long it took, what it
@@ -135,8 +147,9 @@ while the run goes).
 
 The sidebar's Rotator item says what the page would: the bar and percentage
 while a run goes, *ready · run 39*, *clean · run 39* after a clean one, *2
-problems* in warn. A run that ends while you are on another page says so in a
-toast there, with **Show**.
+problems* in warn; *counting the cycle* until it is counted, and *cycle not
+counted* while [it cannot be](#when-the-cycle-cannot-be-counted). A run that ends
+while you are on another page says so in a toast there, with **Show**.
 
 **Where the numbers come from.** The reserve and `myprojects` live on a hard
 disk and hold tens of thousands of folders, so nothing about them is read on
@@ -187,11 +200,11 @@ In this order, which is the order the page and the log show:
    back, except the `[protected]` ones; a folder whose name the reserve already
    has goes to the duplicates folder instead — duplicates are set aside here,
    not after the move.
-3. **Draw and move the new batch in**, choosing distinct wallpapers weighted
-   by Remaining, after first filling the [shares](#shares-of-a-batch) kept for
-   favorites and for Multiplier above 1. Each successful incoming move spends one
-   appearance. Smaller tail batches drain the cycle before quotas are restored
-   for the next one.
+3. **Draw and move the new batch in**: distinct wallpapers, the
+   [shares](#shares-of-a-batch) for favorites and for a Multiplier above 1 first,
+   then the rest; see [who is drawn first](#who-is-drawn-first). Each successful
+   move in spends one appearance. When every wallpaper has been shown, the run
+   begins [a new cycle](#a-new-cycle) here, before it draws.
 4. **Rebuild the playlist in Wallpaper Engine** and start it again — only with
    the switch on.
 
@@ -206,7 +219,7 @@ after the return, nothing new is drawn; stopped after the move, the batch is in
 and **Rebuild playlist now** brings the playlist up to date. It cannot stop the
 playlist step, which is over in seconds. During the check it stops at once: the
 check only reads. A stopped run is in the history like any run, as *stopped*,
-so its successful incoming moves still consume their appearances; one stopped before it moved
+and what it moved in counts as shown; one stopped before it moved
 anything is not recorded. There is no Pause: Wallpaper Engine is closed while a
 run moves folders, and a pause would keep it closed.
 
@@ -217,9 +230,9 @@ failures** tries each one again in the step it failed in: back to the reserve
 `myprojects`; then the playlist is rebuilt when anything moved. It asks first,
 naming the folders. A folder you have since moved or deleted by hand is taken
 off the list, not moved again. The run's record is updated in place, and
-successful incoming retries consume one appearance each. An exhausted quota
-leaves that incoming failure pending. Returning folders and resolving a move
-already completed by hand spend no appearances. The run's log gets the
+each folder it moves in spends one appearance. One with no Remaining left is not
+moved in and stays on the list, unless it is a favorite. Returning folders and
+resolving a move already completed by hand spend no appearances. The run's log gets the
 retry's lines at the end. A run from before 3.4.1 does not say
 which step each failure was in, and a retry leaves those alone rather than
 guess — the button is not offered: where a folder is now cannot tell a failed
@@ -229,6 +242,183 @@ move from a failed return put right by hand.
 by its contents — and, failing that, by the batches the last runs moved in:
 a rebuild that failed leaves the playlist listing the batch before. It asks
 first, since it closes Wallpaper Engine for a moment.
+
+## The cycle
+
+A **cycle** is the time in which every wallpaper goes through the Rotator once.
+A wallpaper is **shown** when a run of this cycle has moved it into `myprojects`.
+That is not whether Wallpaper Engine has had it on screen; the
+[Tracker](tracker.md) counts that.
+
+Its **Multiplier** is how many times it may be drawn in one cycle, 1 unless you
+change it. **Remaining** is what is left of that. So a wallpaper is in one of three
+states:
+
+| State | Ordinary (Multiplier 1) | With a Multiplier above 1 |
+|---|---|---|
+| **Not shown** — a hollow ring | Remaining 1 | Remaining is the whole Multiplier |
+| **Partly** shown — part of a ring | — | some left, some spent |
+| **Used up** — a full disc with a check | Remaining 0 | Remaining 0 |
+
+**This cycle**, at the top of the page, says how far it is: how many have been
+shown of all, and at least how many more runs it takes. Under that are the ordinary
+wallpapers and those with a Multiplier by state, the appearances that are left, and
+how many of the favorites have been shown (they are counted in the rows above as
+well). It counts the reserve and what the next run brings back to it. `[protected]`
+folders take no part.
+
+### Who is drawn first
+
+A batch is drawn in this order, and a wallpaper is in it once:
+
+1. **The favorites' share**, from every favorite in the reserve: those not shown,
+   at random. When they run out, any of the others, with equal chances, **also the
+   used-up ones**. A used-up favorite that comes in again stays at Remaining 0.
+2. **The Multiplier's share**, from wallpapers with a Multiplier above 1 that have
+   Remaining and were not just drawn as favorites: those not shown, at random, then
+   the others with equal chances.
+3. **The rest**, from everything left with Remaining: the more a wallpaper has left,
+   the likelier it comes. More favorites and more with a Multiplier can come in here.
+   Once all those not shown fit in the places left, they go first, so that the cycle
+   does finish.
+
+Apart from used-up favorites, then, nothing comes back until the next cycle once
+its Multiplier is spent.
+
+### The last batch, and a short one
+
+The run that is certain to bring everything not shown yet is the **Last of the
+cycle**, and the page says how large it is: *Run 39 ends this cycle with 604–608
+wallpapers, not 1 000: the 590 left, and favorites.* It is a range where the size
+depends on which favorites are drawn.
+
+A batch is made of what there is. When fewer than Folders per run have Remaining it
+can be smaller, and it is never filled up from the next cycle. The page says so before
+the run, and so does the question. **New cycle instead…** beside those words opens
+[the reset](#starting-over-by-hand), if you would rather have a full batch.
+
+New wallpapers in the reserve are not shown, so they keep a cycle open: if some
+arrive every week near its end, batches stay short until a run has brought them all.
+
+### A new cycle
+
+A new cycle begins by itself, at the first run that finds every wallpaper shown.
+Every Remaining goes back to its Multiplier. What a large Multiplier still had left
+is dropped, not carried over; the question before the run says how many appearances
+that is. The page
+says beforehand that the next run is the **First of a new cycle**. The history of
+runs is kept.
+
+A library that fits in one batch begins a new cycle with every run.
+
+If the shares fill the whole batch, the rest never gets a place and the cycle may
+never end. The page warns, and names no number of runs. Make a share smaller.
+
+### Folders that cannot be moved
+
+A folder that could not be moved into `myprojects`, in use or locked, does not hold
+the cycle open. When such folders are all that is left, the cycle counts as finished,
+and the page says how many could not be moved. One that was in use for only a moment
+can miss its turn in this cycle that way; [Retry](#how-a-run-goes) brings it in.
+
+Folders that failed in the last run are drawn last in the next one, only for places
+nothing else can take. If everything left turns out to be such folders, a run may
+move nothing in. It says what failed, and once each of them has been tried a new
+cycle begins.
+
+### Starting over by hand
+
+A **reset** gives a wallpaper its whole Multiplier back and makes it *not shown*
+again.
+
+![The question before a reset: the two groups with what each changes, and the cycle now and after (made-up data)](images/rotator-reset.png)
+
+- **A group, or everything: Reset…** in This cycle. **Ordinary** and **With a
+  Multiplier** are both ticked, which starts a new cycle; untick one to reset only
+  the other. Each says how many wallpapers it changes; a group none of which was
+  shown cannot be ticked. **Now** and **After** compare what is shown, the runs left
+  and the next batch. The button names the number. Enter goes to Cancel, never to
+  the reset.
+- **One wallpaper:** the round arrow in its Remaining, or **Ctrl+R** on the current
+  row. A small box beside the row says what it has and will have (*14 left → 20
+  left, not shown*), and what the next batch becomes when that would be a short one,
+  or when a new cycle was about to begin. **Reset** does it; Escape closes the box. A
+  wallpaper that is not shown has nothing to reset, and no button.
+
+After a reset of one wallpaper or one group the cycle goes on. If the rest had been
+shown already, the next batch holds little more than what you reset. The question
+says so beforehand, and how to begin a new cycle instead.
+
+A reset does not move a folder, change a Multiplier or a favorite, or take a run out
+of the history. It cannot be undone. A wallpaper that is in `myprojects` now can be
+reset too, and the next run may draw it again.
+
+You can reset at any time except while the Rotator is working. During a check, a run,
+a retry or a playlist rebuild the buttons are off and say what they wait for.
+
+### When the cycle cannot be counted
+
+There are then no numbers and no run, rather than numbers that may be wrong:
+
+- **`history.json` or `multipliers.json` cannot be read.** This cycle says which.
+  Nothing was changed. **Try again** reads it again, **Open its folder** shows it.
+  There is no reset either until it reads.
+- **The run the cycle was counted from is no longer in the history**, after an older
+  history was put back, for example. **Start a new cycle…** puts that right;
+  Multipliers and favorites stay.
+
+## Shares of a batch
+
+A batch keeps a guaranteed minimum for **favorites** and for wallpapers **with a
+Multiplier** above 1, by default 10 % each. A share is a percentage of the batch,
+rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
+0 reserves nothing. The percentage is of Folders per run, also when a batch is
+short.
+
+**Split of the batch**, under Batch in Next run and again in **Start run N?**, sets
+both. Drag an edge of the bar, type a number, or move an edge with the arrow keys
+(1), Page Up and Page Down (10), Home and End; **% | number** changes the unit and
+keeps what it comes to, or the next whole percent above. More than the limit is
+taken as the limit, and a field left empty as 0. A change shows at once, is saved a
+moment later, and holds for the runs that follow; one made in the question counts
+for the run it starts. Nothing is listed again for it: the numbers
+come from the last count of the folders.
+
+Beside each share is what it comes to (*= 20*). When it gets less than it asks for,
+the words under its name say why: *only 12 in reserve* for favorites, *only 12 left*
+or *no Remaining left* for a Multiplier, *room for 60 only* when the favorites leave
+no more. *≥ 12* is a floor: how many with a Multiplier are left depends on which
+favorites are drawn. The bar's edges stand
+where the shares were asked for, and its coloured parts end where the wallpapers
+do. Before the folders are counted it shows the shares as asked.
+
+[Who is drawn first](#who-is-drawn-first) has the order. A favorite with a
+Multiplier can come in by either share, and fills one place. The batch is shuffled
+once it is drawn, so a run stopped part-way is a mix. When there are too few to fill
+a share, the ordinary draw fills the gap as long as there is something to draw; when
+the two ask for more than the batch, favorites are filled first. The question and
+the run's log say the split and any shortage.
+
+Favorites here are the local [marks](#favorites) in `data/favorites.sqlite`; a rotation never
+asks Steam. If that file cannot be read the run goes ahead with no favorites
+reserved, and the page, the question and the log warn. A [retry](#how-a-run-goes) only moves the folders
+that failed; no share applies to it.
+
+## Multiplier and Remaining
+
+Every wallpaper has one physical folder and a permanent **Multiplier**. The selects
+in Reserve, Current and the Tracker's table change the same value.
+
+- A move into `myprojects` spends one appearance, a successful retry included. A
+  failed move, a return and a playlist rebuild spend none.
+- Changing a Multiplier keeps what was spent in this cycle: from 1 to 20 on a
+  wallpaper already drawn once leaves 19. After a reset it counts from the reset.
+- A change made while a run goes counts from the next run.
+- The Multiplier sets how many times a wallpaper can come in a cycle, and in the rest
+  of the batch also how often it does. In the two shares its size makes no difference.
+
+Consolidating existing physical copies is a separate one-time manual operation.
+The Rotator only selects wallpapers and keeps their Multipliers.
 
 ## Wallpaper Engine's playlist
 
@@ -244,7 +434,7 @@ and a saved twin of it is refilled as well. A playlist of workshop
 subscriptions never qualifies, nor a few favourites that happen to live in
 `myprojects`. If nothing qualifies — before the first playlist is built, say —
 the rotation says so and carries on. What a Rebuild would find is named in the
-last step of What a run does, and in the question before the run.
+tool tip of the last step of What a run does, and in the question before the run.
 
 **What it becomes.** Every wallpaper now in `myprojects`, `[protected]` ones
 included, plus whatever the playlist held from elsewhere (a default wallpaper,
@@ -367,8 +557,9 @@ everything else. (Until 3.0.0 a source run kept them apart, in
   `multiplier_unit`, `percent` (the default) or `number`.
 - `data/history.json` — one record per run: which folders moved,
   which were duplicates, how many came back, what failed.
-- `data/multipliers.json` — permanent multipliers, an optional cycle
-  baseline and the quota entries for successful retries of older runs.
+- `data/multipliers.json` — the Multipliers, the run the cycle is counted from
+  after a new one by hand, the resets of this cycle, and successful retries of runs
+  from an earlier cycle.
 - `data/favorites.sqlite` — the [favorites](#favorites), shared with the other
   pages and the tray; a run only reads it.
 - `data/run_meta.json` and `data/logs/rotator/run-<id>.log` — see
@@ -377,9 +568,8 @@ everything else. (Until 3.0.0 a source run kept them apart, in
   workshop id, preview and size. It is a cache: deleting it only means reading
   every folder again.
 
-History is not only a log. With multiplier state, it records which appearances
-the current reserve cycle has spent. A multiplier of 1 prevents reselection
-until the next cycle; a larger multiplier allows further selections. The
+The history is not only a log. Together with `multipliers.json` it says what has
+been shown in [the cycle](#the-cycle) and what is left. The
 [Tracker](tracker.md) also reads history to date a playlist cycle:
 the newest run sharing at least half its folders with a playlist *is* that
 playlist's starting moment, which is the difference between an exact cycle start
@@ -435,9 +625,9 @@ runs that went all the way with a batch within half of yours either way — and
 nothing at all until there is one. *≈6 min left* while a run goes is the live
 rate within the step under way.
 
-Reserve cycles start over automatically when their eligible quotas are
-exhausted. Keep `history.json` and `multipliers.json` together when restoring
-data: the multiplier baseline refers to a saved history record.
+Keep `history.json` and `multipliers.json` together when restoring
+data: a cycle is counted from a run in the history. If that run is gone, the page
+[offers a new cycle](#when-the-cycle-cannot-be-counted).
 
 ## Watch out for
 
@@ -452,65 +642,3 @@ data: the multiplier baseline refers to a saved history record.
 - A playlist the rotation did not rebuild outlives its files: Wallpaper Engine
   goes on listing folders that are now back in the reserve. That is expected,
   and the Tracker [accounts for it](tracker.md#what-neither-can-see).
-
-## Multiplier quotas
-
-Every wallpaper has one physical folder and a permanent **Multiplier** (default 1).
-The **Remaining** column is its quota less successful selections in the current cycle.
-Each batch chooses distinct eligible wallpapers with probability proportional to Remaining;
-one wallpaper enters a batch and its Wallpaper Engine playlist at most once.
-A successful incoming move consumes one appearance. A failed move, returning a folder,
-or rebuilding a playlist consumes none. A successful retry consumes one appearance.
-
-The cycle ends only after all eligible wallpaper quotas are exhausted. Final batches
-can be smaller than Folders per run; quotas are never refilled merely to fill a batch.
-At the next cycle Remaining is restored from each configured Multiplier.
-
-Multiplier selects in Reserve, Current and Tracker edit the same persistent state.
-Live edits preserve already used appearances, and a running rotation keeps its captured
-selection settings until its next run.
-
-Consolidating existing physical copies is a separate one-time manual operation.
-The Rotator only selects wallpapers and edits their multiplier quotas.
-
-### Shares of a batch
-
-A batch keeps a guaranteed minimum for **favorites** and for wallpapers **with a
-Multiplier** above 1, by default 10 % each. A share is a percentage of the batch,
-rounded up (10 % of 200 is 20), or a number of wallpapers, at most the batch.
-0 reserves nothing.
-
-**Split of the batch**, under Batch in Next run and again in **Start run N?**, sets
-both. Drag an edge of the bar, type a number, or move an edge with the arrow keys
-(1), Page Up and Page Down (10), Home and End; **% | number** changes the unit and
-keeps what it comes to, or the next whole percent above. More than the limit is
-taken as the limit, and a field left empty as 0. A change shows at once, is saved a
-moment later, and holds for the runs that follow; one made in the question counts
-for the run it starts. Nothing is listed again for it: the numbers
-come from the last count of the folders.
-
-Beside each share is what it comes to (*= 20*) and how many wallpapers with quota
-there are for it. *room for 60 only* and *only 12 left* say why it gets less, and
-the line under the split what happens then. *≥ 12* is a floor: how many with a
-Multiplier are left depends on which favorites are drawn. The bar's edges stand
-where the shares were asked for, and its coloured parts end where the wallpapers
-do. Before the folders are counted it shows the shares as asked.
-
-1. Favorites with quota are drawn first, weighted by Remaining.
-2. Then wallpapers with a Multiplier above 1 and quota, from those not yet drawn.
-   One that is both counts as a favorite.
-3. The rest of the batch is drawn from everything left, so more of either can
-   come in than its share. The batch is then shuffled, so a run stopped part-way
-   is a mix.
-
-`[protected]` folders stay where they are and count towards neither. A share
-follows the quotas like any draw: a favorite with nothing Remaining is not
-drawn, and on a new cycle everyone is back. When there are too few to fill a
-share the ordinary draw fills the gap; when the two ask for more than the batch,
-favorites are filled first. The page, the question and the run's log say the split
-(*20 favorites · 20 with a Multiplier · 160 drawn from the rest*) and any shortage.
-
-Favorites here are the local [marks](#favorites) in `data/favorites.sqlite`; a rotation never
-asks Steam. If that file cannot be read the run goes ahead with no favorites
-reserved, and the page, the question and the log warn. A [retry](#how-a-run-goes) only moves the folders
-that failed; no share applies to it.

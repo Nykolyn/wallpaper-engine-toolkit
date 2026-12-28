@@ -107,6 +107,7 @@ def build_pages(window) -> list[Page]:
     rotator_page.config_edited.connect(settings_page.show_rotator)
     tracker_page.multiplier_changed.connect(rotator_page.refresh_multipliers)
     rotator_page.multiplier_changed.connect(tracker_page.refresh_multipliers)
+    rotator_page.multiplier_edits.was_reset.connect(tracker_page.refresh_multipliers)
     services.jobs.finished.connect(tracker_page.refresh_multipliers)
     on_steam_found(settings_page, steam_found)
     return [OverviewPage(services, feed, settings=settings), rotator_page, tracker_page,

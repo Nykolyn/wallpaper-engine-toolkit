@@ -230,10 +230,8 @@ check("the Snapshot reads the result and times from the side file",
       summary.from_side_file and summary.result == "clean" and summary.number == 2
       and summary.seconds == stored.seconds)
 usage = w.history.usage()
-check("last used: when a folder was last moved in; never used: not since the last reset",
-      usage.last_used("c0") == datetime(2026, 9, 1, 10, 0) and not usage.never_used("c0")
-      and usage.never_used("r7") == ("r7" not in record.moved)
-      and usage.last_used("nothing") is None and usage.never_used("nothing"))
+check("last used: when a folder was last moved in",
+      usage.last_used("c0") == datetime(2026, 9, 1, 10, 0) and usage.last_used("nothing") is None)
 
 # ==== without the playlist =====================================================================
 

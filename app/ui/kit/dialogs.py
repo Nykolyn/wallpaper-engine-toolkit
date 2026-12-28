@@ -299,7 +299,7 @@ class OverlayDialog(Caster, QDialog):
             row.addWidget(self._tile, 0, Qt.AlignTop)
         words = QVBoxLayout()
         words.setSpacing(theme.SP_6)
-        self._title = label(title, "type.dialog", "hi")
+        self._title = label("", "type.dialog", "hi")
         self._title.setWordWrap(True)
         self._body = label(body, "type.bodySm", "mid")
         self._body.setWordWrap(True)
@@ -308,14 +308,21 @@ class OverlayDialog(Caster, QDialog):
         words.addWidget(self._body)
         row.addLayout(words, 1)
         self.body_column.addWidget(head)
-        self.setWindowTitle(title)
-        self.setAccessibleName(title)
+        self.set_title(title)
 
     def title(self) -> str:
         return self._title.text() if self._title is not None else ""
 
+    def set_title(self, title: str) -> None:
+        self._title.setText(title)
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
+
     def body(self) -> str:
         return self._body.text() if self._body is not None else ""
+
+    def set_body(self, text: str) -> None:
+        self._body.setText(text)
 
     def tile(self) -> tuple[str, str] | None:
         """The head's icon and tone, or None when it has no tile."""
@@ -327,6 +334,11 @@ class OverlayDialog(Caster, QDialog):
     # -- where it goes
 
     def _panel_height(self, room: int) -> int:
+        # What changed inside reaches the layouts over it only with later events: the
+        # inner ones first, so that the panel's measures what it holds now.
+        for widget in reversed(self.panel.findChildren(QWidget)):
+            if widget.layout() is not None:
+                widget.layout().activate()
         layout = self.panel.layout()
         width = self.panel.width()
         wanted = (layout.totalHeightForWidth(width) if layout.hasHeightForWidth()
@@ -461,7 +473,7 @@ class _Steps(QWidget):
         pad_v, pad_h = theme.DIALOG_WELL_PAD
         column.setContentsMargins(pad_h, pad_v, pad_h, pad_v)
         column.setSpacing(theme.DIALOG_STEP_GAP)
-        self.titles: list[str] = []
+        self.names: list[QWidget] = []
         self.captions: list[QWidget | None] = []
         for n, step in enumerate(steps, start=1):
             title, caption = (step, "") if isinstance(step, str) else (step[0], step[1] if len(step) > 1 else "")
@@ -482,7 +494,7 @@ class _Steps(QWidget):
                 words.addWidget(note)
             row.addLayout(words, 1)
             column.addLayout(row)
-            self.titles.append(title)
+            self.names.append(name)
             self.captions.append(note)
 
     def paintEvent(self, event) -> None:        # noqa: N802 - Qt's name
@@ -844,7 +856,10 @@ class ConfirmDialog(OverlayDialog):
         return list(self._actions)
 
     def step_titles(self) -> list[str]:
-        return list(self._steps.titles) if self._steps is not None else []
+        return [name.text() for name in self._steps.names] if self._steps is not None else []
+
+    def set_step_title(self, i: int, text: str) -> None:
+        self._steps.names[i].setText(text)
 
     def step_caption(self, i: int):
         """The label under a step that has a caption, whose words can change

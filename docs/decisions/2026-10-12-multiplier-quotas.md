@@ -1,6 +1,7 @@
 ---
 date: 2026-10-12
-status: accepted
+status: superseded
+superseded_by: "[The rotation cycle](2026-12-28-rotation-cycle.md)"
 source: "#62"
 tags: [rotator]
 ---
